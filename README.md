@@ -1,0 +1,58 @@
+# Minim
+
+A pattern arpeggiator that plays other instruments. Hold a chord and Minim sends the pattern out as MIDI, locked to the host's tempo and song position, for any synth to play. It makes no sound of its own. VST3, AU and standalone on macOS. By Fintonlabs.
+
+![Minim](docs/minim.png)
+
+The patterns and the player come from [Tenet](https://github.com/justynroberts/tenet)'s pattern page, note for note.
+
+| | |
+|---|---|
+| Patterns | 223 factory patterns in 11 groups: 118 sixteen-step grids you can edit and 105 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
+| Grid | 16 steps and 8 rungs. Rung 1 is the lowest held key, rung 2 the next, and past the top of the chord the rungs carry on an octave up, so one grid follows any chord. Accent and tie per step |
+| Modes | Pattern, Up, Down, Up-down, Played, Random, Chord |
+| New pattern | Writes a fresh grid in one of twelve styles: Rolling, Anthem, Pluck, Offbeat, Gated, Random, Triplet, Psy bass, Stabs, Call, Climb, Euclid |
+| Timing | Every note on its own sample. Rate from 1/4 to 1/32 with triplets, gate, swing, and Rise, which lifts the figure a chord tone each bar |
+| Key and Range | Fixed sequences follow the chord you hold, or a key you name. Range keeps high rungs within reach of the hand |
+| Output | Notes on the channel you play on or one you choose, shifted by up to three octaves. Pitch bend, wheel, pedal and pressure pass through untouched |
+| Window | The pattern browser (groups on the left, that group's patterns beside them, search across all of them, and a star on any pattern to keep it under Favourites), the grid showing the note each rung will send for the chord you hold, and one keyboard showing the keys held and the notes sent |
+
+## Connecting it
+
+Minim is an instrument with a MIDI output, because that is the form every host can route.
+
+- **Ableton Live:** put Minim on a MIDI track. On the track with your synth, set **MIDI From** to Minim's track and the box below it to **Minim**, then set Monitor to **In**. Play the Minim track.
+- **Bitwig, Reaper, Cubase, FL Studio:** route the plug-in's MIDI output to the instrument track in the same way.
+- **Logic** does not pass on MIDI from an Audio Unit instrument, so the AU is of little use there yet.
+- **Standalone:** choose a MIDI output in its audio settings.
+
+Switched off (the On box), keys pass straight through.
+
+## Build and test
+
+```sh
+cmake -B build -DMINIM_JUCE_PATH=$HOME/work/vst-2026/chordblueprint/external/JUCE   # or leave the path out and JUCE 8.0.9 is fetched
+cmake --build build -j8
+ctest --test-dir build --output-on-failure
+```
+
+Add `-DMINIM_INSTALL=ON` to copy the plug-ins to `~/Library/Audio/Plug-Ins` after each build.
+
+The player has no JUCE in it, so its tests build alone in a few seconds:
+
+```sh
+clang++ -std=c++17 -O2 -Icore tests/engine_tests.cpp -o /tmp/minim_et && /tmp/minim_et
+```
+
+`tools/compare_tenet.cpp` plays every pattern in Tenet's own engine and in Minim and compares them note for note. It needs a Tenet checkout and takes about three minutes.
+
+## Known limits in 0.1
+
+- Not yet played in a DAW by a person. It passes its own tests, pluginval and `auval`.
+- macOS, Apple silicon build only so far. Windows and Intel are untested.
+- Rise assumes 4/4.
+- No user pattern files: your grid is saved with the project.
+
+## Licences
+
+Minim is MIT. [JUCE](https://juce.com) has its own licence: check which applies before distributing binaries. Familjen Grotesk is under the SIL Open Font Licence (`assets/OFL-FamiljenGrotesk.txt`).
