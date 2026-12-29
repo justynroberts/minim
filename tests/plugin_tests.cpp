@@ -115,9 +115,10 @@ int main(int argc, char** argv) {
       other.toggleFavourite(findPattern("Dice")); p.toggleFavourite(findPattern("Up")); check(p.isFavourite(findPattern("Dice")) && p.favouriteCount() == 4, "and a favourite made in one copy is not lost by the other"); }
     { juce::MemoryBlock saved; p.getStateInformation(saved); MinimProcessor q; q.setStateInformation(saved.getData(), (int) saved.getSize());
       std::unique_ptr<MinimEditor> again(static_cast<MinimEditor*>(q.createEditor())); check(again->content.list.group() == "Favourites" && again->content.list.patternRows() == 4, "a saved session reopens on the list it was left showing"); }
-    { const auto real = MinimProcessor::favouritesFile(); MinimProcessor::favouritesFile() = juce::File("/dev/null/minim/favourites.txt");
+    { const auto real = MinimProcessor::favouritesFile(); const auto blocker = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("minim-test-not-a-folder"); blocker.replaceWithText("x");
+      MinimProcessor::favouritesFile() = blocker.getChildFile("favourites.txt"); // a file where the folder should be: nothing can be written there on any system
       p.toggleFavourite(findPattern("Tide")); check(p.isFavourite(findPattern("Tide")) && !p.favouritesSaved, "a favourite that cannot be saved is still kept for now, and the failure is known");
-      MinimProcessor::favouritesFile() = real; p.toggleFavourite(findPattern("Tide")); check(p.favouritesSaved, "and saving works again once it can"); }
+      MinimProcessor::favouritesFile() = real; blocker.deleteFile(); p.toggleFavourite(findPattern("Tide")); check(p.favouritesSaved, "and saving works again once it can"); }
     c.groups.selectRow(1);
     c.search.setText("acid", false); c.search.onTextChange(); check(c.list.patternRows() >= 6 && c.list.patternRows() < 20, "search narrows the list");
     c.search.setText("zzzz", false); c.search.onTextChange(); check(c.list.patternRows() == 0, "and can come up empty"); c.search.setText("", false); c.search.onTextChange();

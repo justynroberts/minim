@@ -17,6 +17,23 @@ The patterns and the player come from [Tenet](https://github.com/justynroberts/t
 | Output | Notes on the channel you play on or one you choose, shifted by up to three octaves. Pitch bend, wheel, pedal and pressure pass through untouched |
 | Window | The pattern browser (groups on the left, that group's patterns beside them, search across all of them, and a star on any pattern to keep it under Favourites), the grid showing the note each rung will send for the chord you hold, and one keyboard showing the keys held and the notes sent |
 
+## Install
+
+Get the latest from [Releases](https://github.com/justynroberts/minim/releases/latest).
+
+- **macOS 11 or newer, Apple silicon and Intel:** open the disk image and follow `Install.txt` inside it. Signed and notarised. VST3, Audio Unit and a standalone app.
+- **Windows 10 or newer, 64-bit:** unzip and copy `Minim.vst3` to `C:\Program Files\Common Files\VST3`. The Windows build is not code-signed.
+
+## Quick start
+
+1. Put Minim on a MIDI track and connect it to a synth (see below).
+2. Hold a chord. The pattern plays in time with the project.
+3. Pick a group on the left, then a pattern beside it. The arrows in the header step through the list you are looking at.
+4. Click the star beside a pattern you like, or press F on it. It is then under Favourites in every project.
+5. Type in the search box to look through every group at once.
+6. Click in the grid to write your own pattern, or press New pattern for a fresh one in the chosen style.
+7. Latch keeps the chord going after you let go. All notes off stops everything.
+
 ## Connecting it
 
 Minim is an instrument with a MIDI output, because that is the form every host can route.
@@ -48,8 +65,7 @@ clang++ -std=c++17 -O2 -Icore tests/engine_tests.cpp -o /tmp/minim_et && /tmp/mi
 
 ## Known limits in 0.1
 
-- Not yet played in a DAW by a person. It passes its own tests, pluginval and `auval`.
-- macOS, Apple silicon build only so far. Windows and Intel are untested.
+- It passes its own tests, pluginval (macOS on Apple silicon and Intel, and Windows) and `auval`, but has had little playing in a real DAW so far.
 - Rise assumes 4/4.
 - No user pattern files: your grid is saved with the project.
 
