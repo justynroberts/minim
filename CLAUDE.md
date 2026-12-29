@@ -51,5 +51,5 @@ This shell aliases `rm`, `cp` and `mv` to their interactive or verbose forms. Us
 - `PLUGIN_CODE Mnim`, maker `Fntl` and `com.fintonlabs.minim` are for ever.
 - Every note-on needs its note-off on the same channel. `MidiOut` keeps room for the offs; the random test in `engine_tests.cpp` hunts for hanging notes.
 - Sound and window must share one function for anything drawn (`phraseNotes`, `patternTop`, `foldUnder`).
-- Not on audio.apps.fintonlabs.com and not in the shared installer yet: the user said to leave both until asked. Never publish a release unless asked in that message.
+- In the shared installer since Audio by Fintonlabs 1.6.0 (2026-12-29): a new Minim version needs its line in the installer's `products.json` and a new feed. Not on audio.apps.fintonlabs.com: the user has not asked for a section there. Never publish a release unless asked in that message.
 - The user tried 0.1.0 on 2026-12-29 and said it "works great" (which host was not said). Anything changed since then is unheard until they try it again: say so in reports.
