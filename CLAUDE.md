@@ -54,4 +54,5 @@ This shell aliases `rm`, `cp` and `mv` to their interactive or verbose forms. Us
 - `kOwnPhrase` (511) is the player's own sequence: the factory list must stay below it. The text written by `core/Own.h` is in people's projects and files, so it must always read back.
 - Sound and window must share one function for anything drawn (`phraseNotes`, `patternTop`, `foldUnder`).
 - In the shared installer since Audio by Fintonlabs 1.6.0 (2026-12-29): a new Minim version needs its line in the installer's `products.json` and a new feed. Not on audio.apps.fintonlabs.com: the user has not asked for a section there. Never publish a release unless asked in that message.
+- 0.4.0 was released on 2026-12-30, before anyone had reported using the step editor, saving or Drag MIDI in a DAW. pluginval sets random values, so run it several times: one pass proves little.
 - The user tried 0.1.0 on 2026-12-29 and said it "works great" (which host was not said). Anything changed since then is unheard until they try it again: say so in reports.
