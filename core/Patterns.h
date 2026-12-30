@@ -153,8 +153,9 @@ inline const std::vector<NamedPattern>& namedPatterns() {
         {"Techno Push", "Bass", "1 1 1 1  1 . 1 .  1 . 1 .  1 . 2 .", amPattern, 3, 0.79f, 0, 16},
         {"Trance Step", "Bass", ". . 1 1  . . 1 .", amPattern, 3, 0.77f, 0, 8},
     };
-    for (int i = 0; i < (int) phrases().size(); ++i) { const Phrase& f = phrases()[(size_t) i]; p.push_back({f.name, f.group, "", amPattern, f.rate, f.gate, 0, (int) f.steps.size(), 0, i + 1}); }
-    // Later grids go after the sequences, so the programs a host has stored by number stay where they were.
+    auto sequences = [&p](int from, int to) { for (int i = from; i < to; ++i) { const Phrase& f = phrases()[(size_t) i]; p.push_back({f.name, f.group, "", amPattern, f.rate, f.gate, 0, (int) f.steps.size(), 0, i + 1}); } };
+    // Hosts store a program by its number, so each release adds after everything the last one had: 213 sequences and five grids in 0.2, then the rest.
+    sequences(0, 213);
     p.insert(p.end(), {
         {"Six Step Gallop", "Bass", "1 . 1  1 . 1", amPattern, 3, 0.9f, 0, 6},
         {"Two Key Shuffle", "Arps", "1 1 2  1 2 1  2 1 1  2 1 2", amPattern, 1, 0.9f, 0, 12},
@@ -162,6 +163,7 @@ inline const std::vector<NamedPattern>& namedPatterns() {
         {"Sparse Eighths", "Bass", "1 1 . .  1 . . .", amPattern, 1, 0.9f, 0, 8},
         {"Eight Step Arch", "Arps", "1 2 3 4  5 4 3 2", amPattern, 3, 0.9f, 0, 8},
     });
+    sequences(213, (int) phrases().size());
     return p;
     }();
     return all;

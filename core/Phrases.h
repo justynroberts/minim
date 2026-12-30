@@ -279,6 +279,16 @@ inline const std::vector<Phrase>& phrases() {
             {"Octave Side Step", "Bass", 1, 0.9f, koLow, skSemitones, 57, 0, "1 . 1od 1  . 1 1od ."},
             {"Octave Echo", "Bass", 3, 0.9f, koLow, skSemitones, 57, 0, "1 1od . 1od  1od . . .  . . . .  . . 1 1od"},
             {"Octave Tail Off", "Bass", 3, 0.9f, koLow, skSemitones, 57, 0, "1 1 1 .  1 . 1 1  . 1 1 .  1 1od 1od@80 1od@80"},
+            {"Overtones Five", "Riffs", 3, 0.67f, koLow, skSemitones, 57, 0, "1ob 1+7 2 1  1ob 2+5 1+7 2"},
+            {"Overtones Six", "Riffs", 3, 0.67f, koLow, skSemitones, 57, 0, "1 1+7 1ob 2  1+7 1ob 2+7 2"},
+            {"Overtones Seven", "Riffs", 3, 0.66f, koLow, skSemitones, 57, 0, "1ob 1 1+7 2+7  2 1+7 1 1ob"},
+            {"Overtones Eight", "Riffs", 3, 0.71f, koLow, skSemitones, 57, 0, "1ob _ 1+7 2  1ob 2+5 _ 1+7"},
+            {"Overtones Nine", "Riffs", 3, 0.66f, koLow, skSemitones, 57, 0, "1ob 1 1+7 1ob  1 2 1ob 1+7  2+7 1ob 1+7 2  1ob 1 1+7 2+5"},
+            {"Overtones Ten", "Riffs", 3, 0.67f, koLow, skSemitones, 57, 0, "2+7 1+7 1 1ob  2+5 1+7 1 1ob"},
+            {"Overtones Eleven", "Riffs", 3, 0.62f, koLow, skSemitones, 57, 0, "1 1ob 1+7 1ob  2 1ob 1+7 1ob  2+5 1ob 2 1ob  1+7 1ob 1 1ob"},
+            {"Overtones Twelve", "Riffs", 3, 0.67f, koLow, skSemitones, 57, 0, "1ob 1ob 1+7 1  2 1ob 2+7 _"},
+            {"Overtones Thirteen", "Riffs", 3, 0.67f, koLow, skSemitones, 57, 0, "1ob 1+7 2  1 2+7 1+7  1ob 2 1+7  1 2+5 2"},
+            {"Overtones Fourteen", "Riffs", 3, 0.71f, koLow, skSemitones, 57, 0, "1ob 1 2 1+7  2+5 2+7 1+7 2  1ob 1+7 1 2  2+5 1+7 2 1"},
         };
         for (auto& x : p) if (!parsePhrase(x.grid, x.steps)) x.steps.clear(); // a test looks for these
         return p;

@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Minim: a pattern arpeggiator plug-in (JUCE 8.0.9, CMake, C++17) by Fintonlabs. It is an instrument that makes no sound: keys go in, the pattern's notes go out as MIDI for other plug-ins. The player and the first 223 of its 336 patterns were lifted from Tenet's pattern page (`~/work/vst-2026/tenet`). The folder is `tenetarp`; the product is Minim.
+Minim: a pattern arpeggiator plug-in (JUCE 8.0.9, CMake, C++17) by Fintonlabs. It is an instrument that makes no sound: keys go in, the pattern's notes go out as MIDI for other plug-ins. The player and the first 223 of its 346 patterns were lifted from Tenet's pattern page (`~/work/vst-2026/tenet`). The folder is `tenetarp`; the product is Minim.
 
 Load the `vst-plugin` skill before changing anything, and `uncodixfy` plus `house-style` before touching the window. Read `ARCHITECTURE.md` and `DESIGN.md` first.
 
@@ -23,11 +23,11 @@ ctest --test-dir build --output-on-failure
 build/minim_engine_tests | grep -v '^ok'
 build/minim_plugin_tests_artefacts/Release/minim_plugin_tests | grep -v '^ok'
 
-# pictures of the real window in sixteen states, then read them
+# pictures of the real window in seventeen states, then read them
 build/minim_plugin_tests_artefacts/Release/minim_plugin_tests --snapshots build/shots
 
-# after any change to the player or the patterns: note-for-note against Tenet's own engine (about 3 minutes)
-clang++ -std=c++17 -O2 -I$HOME/work/vst-2026/tenet/core tools/compare_tenet.cpp -o /tmp/minim_cmp && /tmp/minim_cmp
+# after any change to the player or the patterns: note-for-note against Tenet's own engine (four shares at once, about a minute on an idle Mac)
+clang++ -std=c++17 -O2 -I$HOME/work/vst-2026/tenet/core tools/compare_tenet.cpp -o /tmp/minim_cmp && for i in 1 2 3 4; do /tmp/minim_cmp $i 4 & done; wait
 
 # as a host loads it (auval tests the INSTALLED Audio Unit, so install first)
 ~/.claude/skills/vst-plugin/reference/validate-mac.sh ~/Library/Audio/Plug-Ins/VST3/Minim.vst3 aumu Mnim Fntl

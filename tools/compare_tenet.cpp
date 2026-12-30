@@ -8,6 +8,7 @@
 #include "../core/Arp.h"
 #include "../core/Patterns.h"
 #include <cstdio>
+#include <cstdlib>
 #include <memory>
 #include <vector>
 
@@ -44,13 +45,15 @@ static std::vector<Note> minimPlays(const minim::NamedPattern& np, const std::ve
     return out;
 }
 
-int main() {
+int main(int argc, char** argv) { // compare 2 4: the second of four shares, to run side by side
+    const size_t share = argc > 2 ? (size_t) std::atoi(argv[1]) - 1 : 0, shares = argc > 2 ? (size_t) std::max(1, std::atoi(argv[2])) : 1;
     const auto& theirs = tenet::namedPatterns(); const auto& ours = minim::namedPatterns();
     if (theirs.size() > ours.size()) { std::printf("FAIL: Tenet has %zu patterns, Minim only %zu\n", theirs.size(), ours.size()); return 1; }
     const std::vector<std::vector<int>> chords{{60}, {57, 60, 64}, {64, 57, 60}, {52, 55, 59, 62}, {48, 60, 67, 70, 75}};
     long long compared = 0, notes = 0; int wrong = 0, skipped = 0;
     for (size_t i = 0; i < theirs.size(); ++i) {
         if (std::string(theirs[i].name) != ours[i].name) { std::printf("FAIL: pattern %zu is %s there and %s here\n", i, theirs[i].name, ours[i].name); return 1; }
+        if (i % shares != share) continue;
         if (theirs[i].mode == tenet::amRandom) { ++skipped; continue; } // Tenet's dice are shared with its voices
         for (const auto& c : chords) for (int reach : {0, 2, 4}) for (int key : {13, 0, 4}) for (int rise : {0, 3}) for (float gate : {0.0f, 1.0f}) {
             const auto a = tenetPlays(theirs[i], c, reach, key, rise, gate), b = minimPlays(ours[i], c, reach, key, rise, gate);
