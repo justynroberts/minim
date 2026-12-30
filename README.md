@@ -46,11 +46,16 @@ Get the latest from [Releases](https://github.com/justynroberts/minim/releases/l
 
 - **Rows** are the keys you hold, numbered from the lowest, once for each octave. The names show the note each row sends now. A faint name is a row that Range brings down: set Range to No limit to let it through.
 - **Click** to add or remove a note, **drag across** to draw several. The arrows beside the rows, or the mouse wheel, show higher and lower octaves.
-- **Loudness** is a bar you drag. **Hold** makes the note before it longer. **Slide** joins a note to the one before, which glides on a legato sound. **Chord** plays every key you hold. **Move** shifts a step: drag up or down, and double-click for none. **Chance** is how often a step plays, in a hundred, and **Repeats** strikes it up to eight times inside its own length: click to step through the usual values or drag for any. Move counts in semitones, chord notes or a scale.
-- **Control** sends a MIDI control on each step, to open a filter for example. Draw it like loudness, and double-click a step to send nothing there. Control number chooses which (74 is often the filter, 1 is the mod wheel), and Smooth glides from step to step.
-- **The number beside a lane** is its length. Click it for a list, or drag it up or down. Where a lane or the notes come round again they are drawn faintly.
+- **Hold** makes the note before it longer. **Slide** joins a note to the one before, which glides on a legato sound. **Chord** plays every key you hold.
+- **The five lanes** share the tall strip under the notes. The row of previews shows the shape of each: click one to open it, then draw across the bars. Double-click a step to put it back.
+  - **Loudness** is a percentage of a plain step.
+  - **Move** shifts a step up or down. Drag on past the edge for more than twelve. Move counts in semitones, chord notes or a scale.
+  - **Chance** is how often a step plays, in a hundred. Those notes have a dashed edge.
+  - **Repeats** strikes a step up to eight times inside its own length. Those notes are drawn split into their strikes.
+  - **Control** sends a MIDI control on each step, to open a filter for example. A step with nothing drawn sends nothing. Control number chooses which (74 is often the filter, 1 is the mod wheel), and Smooth glides from step to step.
+- **Each lane's Length** is the same as the notes unless you choose another: click it for a list, or drag it up or down. Where a lane or the notes come round again they are drawn faintly.
 - **Length** repeats what is there when you make it longer, so nothing changes until you edit it.
-- **Keyboard:** arrows move, Return adds or removes a note, Delete clears a step, H holds, S slides, C is the chord, + and - set the loudness, [ and ] move, P is chance, R repeats, < and > the control, and L picks a lane whose length , and . change and / puts back. Cmd-Z or Ctrl-Z undoes.
+- **Keyboard:** arrows move, Return adds or removes a note, Delete clears a step, H holds, S slides, C is the chord, + and - set the loudness, [ and ] move, P is chance, R repeats, < and > the control, and L opens the next lane, whose length , and . change and / puts back. Cmd-Z or Ctrl-Z undoes.
 - **Save** keeps it under My patterns, and **Delete** moves the file to the Trash. The files are in `Fintonlabs/Minim/Patterns` in your application data folder (`~/Library/Application Support` on a Mac, `%APPDATA%` on Windows). A project keeps its own copy of the steps, so it still plays without the file.
 
 ## Slots

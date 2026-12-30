@@ -63,3 +63,7 @@ target_sources(minim_plugin_tests PRIVATE tests/plugin_tests.cpp)
 target_include_directories(minim_plugin_tests PRIVATE $<TARGET_PROPERTY:MinimAssets,INTERFACE_INCLUDE_DIRECTORIES>)
 target_link_libraries(minim_plugin_tests PRIVATE Minim MinimAssets juce::juce_audio_utils)
 add_test(NAME plugin COMMAND minim_plugin_tests)
+if(MSVC) # Windows gives a program 1 MB of stack, and the test programs keep dozens of players on theirs. The plug-in keeps none there.
+    target_link_options(minim_engine_tests PRIVATE /STACK:16777216)
+    target_link_options(minim_plugin_tests PRIVATE /STACK:16777216)
+endif()
