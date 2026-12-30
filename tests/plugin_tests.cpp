@@ -116,6 +116,12 @@ int main(int argc, char** argv) {
       for (const auto e : m) s.push_back({ 0, e.getMessage().getChannel(), e.getMessage().getNoteNumber(), 0, e.getMessage().isNoteOn() }); check(closed(s), "bypass ends what was sounding");
       MinimProcessor q; auto t = render(q, 20, nullptr, false); q.allNotesOff(); q.processBlock(b, m); for (const auto e : m) t.push_back({ 0, e.getMessage().getChannel(), e.getMessage().getNoteNumber(), 0, e.getMessage().isNoteOn() }); check(closed(t), "and so does All notes off"); }
 
+    { MinimProcessor p; juce::MemoryBlock saved; p.getStateInformation(saved); std::vector<float> before; for (auto* x : p.getParameters()) before.push_back(x->getValue());
+      for (float at : { 0.604f, 0.4f }) for (auto* x : p.getParameters()) x->setValueNotifyingHost(at);
+      p.setStateInformation(saved.getData(), (int) saved.getSize()); int off = 0; for (int i = 0; i < p.getParameters().size(); ++i) off += std::abs(p.getParameters()[i]->getValue() - before[(size_t) i]) > 1e-4f;
+      for (auto* x : p.getParameters()) x->setValueNotifyingHost(0.604f); p.setStateInformation(saved.getData(), (int) saved.getSize()); for (int i = 0; i < p.getParameters().size(); ++i) off += std::abs(p.getParameters()[i]->getValue() - before[(size_t) i]) > 1e-4f;
+      check(off == 0, "a restored session gives the host exact values, even for a switch it had left half way"); }
+
     // ---- the step editor ----
     { MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content; auto& s = c.editor;
       p.loadPattern(findPattern("Overtones Fourteen")); c.refresh(); const auto before = render(p); check(c.edit.isEnabled() && !s.isVisible() && !c.clear.isEnabled(), "a built-in sequence offers Edit steps");

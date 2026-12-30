@@ -198,6 +198,8 @@ void MinimProcessor::setStateInformation(const void* data, int size) {
     readPhrase(state.getProperty("own", "").toString().toStdString(), *ph);
     replaceOwn(ph); choose(state.getProperty("chosen", "").toString());
     apvts.replaceState(state);
+    // JUCE skips a switch that already reads the same, which can leave the host seeing 0.6 for on. Give it the exact value.
+    for (auto* p : ranged) if (const float exact = p->convertTo0to1(p->convertFrom0to1(p->getValue())); std::abs(p->getValue() - exact) > 1e-6f) p->setValueNotifyingHost(exact);
 }
 
 // ---- the player's own sequence ----
