@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
 
     { MinimProcessor p; bool all = true; int n = p.getNumPrograms();
       for (int i = 0; i < n; ++i) { p.loadPattern(i); all = all && p.patternIndex() == i && p.getCurrentProgram() == i && notes(render(p, 400)) > 2; }
-      check(n == 346 && all, "all 346 patterns load through the real parameters, read back by name and play"); }
+      check(n == 366 && all, "all 366 patterns load through the real parameters, read back by name and play"); }
 
     { MinimProcessor p; p.loadPattern(findPattern("Acid Liquid")); p.setValue(pSwing, 0.3f); p.setValue(pChannel, 4); p.setValue(pShift, -1);
       juce::MemoryBlock saved; p.getStateInformation(saved);
@@ -123,7 +123,7 @@ int main(int argc, char** argv) {
     c.groups.selectRow(1);
     c.search.setText("acid", false); c.search.onTextChange(); check(c.list.patternRows() >= 6 && c.list.patternRows() < 20, "search narrows the list");
     c.search.setText("zzzz", false); c.search.onTextChange(); check(c.list.patternRows() == 0, "and can come up empty"); c.search.setText("", false); c.search.onTextChange();
-    check(c.list.group() == "All" && c.list.patternRows() == 346, "cleared, it is back on the list it was showing: all 346");
+    check(c.list.group() == "All" && c.list.patternRows() == 366, "cleared, it is back on the list it was showing: all 366");
     c.search.setText("acid", false); c.search.onTextChange(); c.groups.selectRow(2); check(c.search.isEmpty() && c.list.group() == "Rolling" && c.list.patternRows() == 16, "choosing a group ends the search");
     p.loadPattern(4); c.refresh();
     c.grid.cursor = 3; const int was = (int) p.value(stepParam(3, tNote)); c.grid.keyPressed(juce::KeyPress(juce::KeyPress::upKey)); check((int) p.value(stepParam(3, tNote)) == was + 1, "the arrow keys edit a step");

@@ -73,10 +73,10 @@ int main() {
     { int grids = 0, fixed = 0, unread = 0; std::set<std::string> names;
       for (const auto& np : all) { names.insert(np.name); if (np.phrase) ++fixed; else ++grids; }
       for (const auto& ph : phrases()) if (ph.steps.empty()) ++unread;
-      check(total == 346, "346 patterns", total);
+      check(total == 366, "366 patterns", total);
       check(total > 223 && std::string(all[0].name) == "Roller" && std::string(all[222].name) == "Major Ladder", "the first 223 keep their places, so stored program numbers still fit");
       check(std::string(all[223].name) == "Rock Beat" && std::string(all[335].name) == "Eight Step Arch", "and so do the 113 that 0.2 added");
-      check(grids == 123 && fixed == 223, "123 grids and 223 fixed sequences", grids);
+      check(grids == 123 && fixed == 243, "123 grids and 243 fixed sequences", grids);
       check((int) names.size() == total, "every name is used once", (double) names.size());
       check(unread == 0, "every fixed sequence can be read", unread); }
 

@@ -8,7 +8,7 @@ The player and the first 223 patterns come from [Tenet](https://github.com/justy
 
 | | |
 |---|---|
-| Patterns | 346 factory patterns in 13 groups: 123 sixteen-step grids you can edit and 223 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
+| Patterns | 366 factory patterns in 13 groups: 123 sixteen-step grids you can edit and 243 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
 | Grid | 16 steps and 8 rungs. Rung 1 is the lowest held key, rung 2 the next, and past the top of the chord the rungs carry on an octave up, so one grid follows any chord. Accent and tie per step |
 | Modes | Pattern, Up, Down, Up-down, Played, Random, Chord |
 | New pattern | Writes a fresh grid in one of twelve styles: Rolling, Anthem, Pluck, Offbeat, Gated, Random, Triplet, Psy bass, Stabs, Call, Climb, Euclid |

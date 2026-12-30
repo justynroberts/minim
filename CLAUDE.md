@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Minim: a pattern arpeggiator plug-in (JUCE 8.0.9, CMake, C++17) by Fintonlabs. It is an instrument that makes no sound: keys go in, the pattern's notes go out as MIDI for other plug-ins. The player and the first 223 of its 346 patterns were lifted from Tenet's pattern page (`~/work/vst-2026/tenet`). The folder is `tenetarp`; the product is Minim.
+Minim: a pattern arpeggiator plug-in (JUCE 8.0.9, CMake, C++17) by Fintonlabs. It is an instrument that makes no sound: keys go in, the pattern's notes go out as MIDI for other plug-ins. The player and the first 223 of its 366 patterns were lifted from Tenet's pattern page (`~/work/vst-2026/tenet`). The folder is `tenetarp`; the product is Minim.
 
 Load the `vst-plugin` skill before changing anything, and `uncodixfy` plus `house-style` before touching the window. Read `ARCHITECTURE.md` and `DESIGN.md` first.
 
