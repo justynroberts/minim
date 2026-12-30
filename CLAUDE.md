@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Minim: a pattern arpeggiator plug-in (JUCE 8.0.9, CMake, C++17) by Fintonlabs. It is an instrument that makes no sound: keys go in, the pattern's notes go out as MIDI for other plug-ins. The player and all 223 patterns were lifted from Tenet's pattern page (`~/work/vst-2026/tenet`). The folder is `tenetarp`; the product is Minim.
+Minim: a pattern arpeggiator plug-in (JUCE 8.0.9, CMake, C++17) by Fintonlabs. It is an instrument that makes no sound: keys go in, the pattern's notes go out as MIDI for other plug-ins. The player and the first 223 of its 336 patterns were lifted from Tenet's pattern page (`~/work/vst-2026/tenet`). The folder is `tenetarp`; the product is Minim.
 
 Load the `vst-plugin` skill before changing anything, and `uncodixfy` plus `house-style` before touching the window. Read `ARCHITECTURE.md` and `DESIGN.md` first.
 
@@ -23,7 +23,7 @@ ctest --test-dir build --output-on-failure
 build/minim_engine_tests | grep -v '^ok'
 build/minim_plugin_tests_artefacts/Release/minim_plugin_tests | grep -v '^ok'
 
-# pictures of the real window in fourteen states, then read them
+# pictures of the real window in sixteen states, then read them
 build/minim_plugin_tests_artefacts/Release/minim_plugin_tests --snapshots build/shots
 
 # after any change to the player or the patterns: note-for-note against Tenet's own engine (about 3 minutes)
@@ -47,6 +47,7 @@ This shell aliases `rm`, `cp` and `mv` to their interactive or verbose forms. Us
 
 ## Rules that are easy to break
 
+- Patterns: neutral names (no other product, band or song), no transcribed tunes, and no two that play the same notes. An engine test finds repeats by playing them. Host program numbers are places in `namedPatterns()`, so add at the end.
 - Never rename a parameter ID or reorder a choice list or `phrases()`. Add to the end. New parameters get the next `ParameterID` version in `Processor::layout()`.
 - `PLUGIN_CODE Mnim`, maker `Fntl` and `com.fintonlabs.minim` are for ever.
 - Every note-on needs its note-off on the same channel. `MidiOut` keeps room for the offs; the random test in `engine_tests.cpp` hunts for hanging notes.

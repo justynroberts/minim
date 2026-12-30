@@ -58,6 +58,7 @@ int main(int argc, char** argv) {
         { MinimProcessor p; for (const char* n : { "Helix", "Acid Liquid", "Minor Steps Three with Bass", "Three Three Two" }) p.toggleFavourite(findPattern(n));
           p.loadPattern(findPattern("Acid Liquid")); snapshot(dir, "favourites", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(0); });
           p.loadPattern(findPattern("Psy Turn")); snapshot(dir, "bass", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(6); }); snapshot(dir, "all", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(1); });
+          p.loadPattern(findPattern("Pop Beat Four Bars")); snapshot(dir, "drums", p, 1220); p.loadPattern(findPattern("Bossa Guitar")); snapshot(dir, "guitar", p, 1220);
           MinimProcessor::favouritesFile().deleteFile(); }
         { MinimProcessor p; snapshot(dir, "search", p, 1220, [](MinimEditor& e) { e.content.search.setText("acid", false); e.content.search.onTextChange(); }); }
         { MinimProcessor p; snapshot(dir, "search-none", p, 1220, [](MinimEditor& e) { e.content.search.setText("zzzz", false); e.content.search.onTextChange(); }); }
@@ -74,7 +75,7 @@ int main(int argc, char** argv) {
 
     { MinimProcessor p; bool all = true; int n = p.getNumPrograms();
       for (int i = 0; i < n; ++i) { p.loadPattern(i); all = all && p.patternIndex() == i && p.getCurrentProgram() == i && notes(render(p, 400)) > 2; }
-      check(n == 223 && all, "all 223 patterns load through the real parameters, read back by name and play"); }
+      check(n == 336 && all, "all 336 patterns load through the real parameters, read back by name and play"); }
 
     { MinimProcessor p; p.loadPattern(findPattern("Acid Liquid")); p.setValue(pSwing, 0.3f); p.setValue(pChannel, 4); p.setValue(pShift, -1);
       juce::MemoryBlock saved; p.getStateInformation(saved);
@@ -101,7 +102,7 @@ int main(int argc, char** argv) {
     p.loadPattern(0); c.refresh(); c.next.onClick(); check(p.patternIndex() == 1 && c.list.getSelectedRow() == 1, "the arrow loads the next pattern and the list shows it");
     c.list.selectRow(4); check(p.patternIndex() == 4, "a click in the list loads that pattern");
     check(c.list.group() == "Rolling" && c.list.patternRows() == 16, "the list opens on the group the pattern is in, and shows only that group");
-    c.groups.selectRow(c.groups.getNumRows() - 1); check(c.list.group() == "Riffs" && c.list.patternRows() == 4 && p.patternIndex() == 4, "choosing a group lists its patterns and loads nothing");
+    c.groups.selectRow(c.groups.getNumRows() - 3); check(c.list.group() == "Riffs" && c.list.patternRows() == 4 && p.patternIndex() == 4, "choosing a group lists its patterns and loads nothing");
     c.next.onClick(); check(juce::String(namedPatterns()[(size_t) p.patternIndex()].group) == "Riffs", "and the arrows then walk that group");
     p.loadPattern(findPattern("Helix")); c.refresh(); check(c.list.group() == "Rolling" && c.list.getSelectedRow() >= 0, "a pattern chosen by the host brings its group into view");
     // favourites
@@ -122,7 +123,7 @@ int main(int argc, char** argv) {
     c.groups.selectRow(1);
     c.search.setText("acid", false); c.search.onTextChange(); check(c.list.patternRows() >= 6 && c.list.patternRows() < 20, "search narrows the list");
     c.search.setText("zzzz", false); c.search.onTextChange(); check(c.list.patternRows() == 0, "and can come up empty"); c.search.setText("", false); c.search.onTextChange();
-    check(c.list.group() == "All" && c.list.patternRows() == 223, "cleared, it is back on the list it was showing: all 223");
+    check(c.list.group() == "All" && c.list.patternRows() == 336, "cleared, it is back on the list it was showing: all 336");
     c.search.setText("acid", false); c.search.onTextChange(); c.groups.selectRow(2); check(c.search.isEmpty() && c.list.group() == "Rolling" && c.list.patternRows() == 16, "choosing a group ends the search");
     p.loadPattern(4); c.refresh();
     c.grid.cursor = 3; const int was = (int) p.value(stepParam(3, tNote)); c.grid.keyPressed(juce::KeyPress(juce::KeyPress::upKey)); check((int) p.value(stepParam(3, tNote)) == was + 1, "the arrow keys edit a step");

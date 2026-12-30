@@ -1,5 +1,6 @@
 // MIT License - Copyright (c) fintonlabs.com
 // Proves the patterns came across whole: plays every pattern in Tenet's own engine and in Minim and compares note for note.
+// Minim has more patterns after Tenet's: those have nothing to be compared with and are left to the engine tests.
 // Needs a checkout of Tenet beside this one, so it is not part of ctest:
 //   clang++ -std=c++17 -O2 -I<tenet>/core tools/compare_tenet.cpp -o compare && ./compare
 #include "Engine.h"          // Tenet's
@@ -45,7 +46,7 @@ static std::vector<Note> minimPlays(const minim::NamedPattern& np, const std::ve
 
 int main() {
     const auto& theirs = tenet::namedPatterns(); const auto& ours = minim::namedPatterns();
-    if (theirs.size() != ours.size()) { std::printf("FAIL: Tenet has %zu patterns, Minim %zu\n", theirs.size(), ours.size()); return 1; }
+    if (theirs.size() > ours.size()) { std::printf("FAIL: Tenet has %zu patterns, Minim only %zu\n", theirs.size(), ours.size()); return 1; }
     const std::vector<std::vector<int>> chords{{60}, {57, 60, 64}, {64, 57, 60}, {52, 55, 59, 62}, {48, 60, 67, 70, 75}};
     long long compared = 0, notes = 0; int wrong = 0, skipped = 0;
     for (size_t i = 0; i < theirs.size(); ++i) {

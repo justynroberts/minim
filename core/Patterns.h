@@ -154,6 +154,14 @@ inline const std::vector<NamedPattern>& namedPatterns() {
         {"Trance Step", "Bass", ". . 1 1  . . 1 .", amPattern, 3, 0.77f, 0, 8},
     };
     for (int i = 0; i < (int) phrases().size(); ++i) { const Phrase& f = phrases()[(size_t) i]; p.push_back({f.name, f.group, "", amPattern, f.rate, f.gate, 0, (int) f.steps.size(), 0, i + 1}); }
+    // Later grids go after the sequences, so the programs a host has stored by number stay where they were.
+    p.insert(p.end(), {
+        {"Six Step Gallop", "Bass", "1 . 1  1 . 1", amPattern, 3, 0.9f, 0, 6},
+        {"Two Key Shuffle", "Arps", "1 1 2  1 2 1  2 1 1  2 1 2", amPattern, 1, 0.9f, 0, 12},
+        {"Paired Triplets", "Arps", "1 2 2  3 3 1", amPattern, 4, 0.9f, 0, 6},
+        {"Sparse Eighths", "Bass", "1 1 . .  1 . . .", amPattern, 1, 0.9f, 0, 8},
+        {"Eight Step Arch", "Arps", "1 2 3 4  5 4 3 2", amPattern, 3, 0.9f, 0, 8},
+    });
     return p;
     }();
     return all;

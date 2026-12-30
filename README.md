@@ -4,11 +4,11 @@ A pattern arpeggiator that plays other instruments. Hold a chord and Minim sends
 
 ![Minim](docs/minim.png)
 
-The patterns and the player come from [Tenet](https://github.com/justynroberts/tenet)'s pattern page, note for note.
+The player and the first 223 patterns come from [Tenet](https://github.com/justynroberts/tenet)'s pattern page, note for note.
 
 | | |
 |---|---|
-| Patterns | 223 factory patterns in 11 groups: 118 sixteen-step grids you can edit and 105 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
+| Patterns | 336 factory patterns in 13 groups: 123 sixteen-step grids you can edit and 213 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
 | Grid | 16 steps and 8 rungs. Rung 1 is the lowest held key, rung 2 the next, and past the top of the chord the rungs carry on an octave up, so one grid follows any chord. Accent and tie per step |
 | Modes | Pattern, Up, Down, Up-down, Played, Random, Chord |
 | New pattern | Writes a fresh grid in one of twelve styles: Rolling, Anthem, Pluck, Offbeat, Gated, Random, Triplet, Psy bass, Stabs, Call, Climb, Euclid |
@@ -33,6 +33,11 @@ Get the latest from [Releases](https://github.com/justynroberts/minim/releases/l
 5. Type in the search box to look through every group at once.
 6. Click in the grid to write your own pattern, or press New pattern for a fresh one in the chosen style.
 7. Latch keeps the chord going after you let go. All notes off stops everything.
+
+## Drums and guitar
+
+- **Drums** are four-key grooves. From the lowest key up: kick, snare (and toms), closed hat or ride, open hat or crash. Hold C1, D1, F#1 and A#1 (MIDI notes 36, 38, 42 and 46) to play a General MIDI kit, or hold any chord to play the rhythm across it.
+- **Guitar** holds strums and picking patterns. Three or four keys work best; the picking patterns take their bass notes an octave below the chord.
 
 ## Connecting it
 
@@ -63,7 +68,7 @@ clang++ -std=c++17 -O2 -Icore tests/engine_tests.cpp -o /tmp/minim_et && /tmp/mi
 
 `tools/compare_tenet.cpp` plays every pattern in Tenet's own engine and in Minim and compares them note for note. It needs a Tenet checkout and takes about three minutes.
 
-## Known limits in 0.1
+## Known limits in 0.2
 
 - It passes its own tests, pluginval (macOS on Apple silicon and Intel, and Windows) and `auval`, but has had little playing in a real DAW so far.
 - Rise assumes 4/4.

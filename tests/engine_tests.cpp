@@ -73,10 +73,28 @@ int main() {
     { int grids = 0, fixed = 0, unread = 0; std::set<std::string> names;
       for (const auto& np : all) { names.insert(np.name); if (np.phrase) ++fixed; else ++grids; }
       for (const auto& ph : phrases()) if (ph.steps.empty()) ++unread;
-      check(total == 223, "all 223 of Tenet's patterns are here", total);
-      check(grids == 118 && fixed == 105, "118 grids and 105 fixed sequences", grids);
+      check(total == 336, "336 patterns", total);
+      check(total > 223 && std::string(all[0].name) == "Roller" && std::string(all[222].name) == "Major Ladder", "the first 223 keep their places, so stored program numbers still fit");
+      check(grids == 123 && fixed == 213, "123 grids and 213 fixed sequences", grids);
       check((int) names.size() == total, "every name is used once", (double) names.size());
       check(unread == 0, "every fixed sequence can be read", unread); }
+
+    // Two patterns are the same if they play the same notes on the same steps, whatever their speed, gate and loudness.
+    // Only the patterns added after the first 223 are held to it: a few of the older ones differ by gate alone on purpose.
+    { std::vector<std::vector<int>> plays; int repeats = 0;
+      for (int i = 0; i < total; ++i) {
+          std::vector<int> notes;
+          for (const auto& keys : {aMinor(), chord(0, {48, 52, 55, 59, 62})}) {
+              Host h; h.load(i); h.p.params[pRate] = 3; h.p.params[pGate] = 0.5f; h.p.params[pSwing] = h.p.params[pRise] = h.p.params[pReach] = 0;
+              for (int s = 0; s < 192; ++s) { const size_t from = h.rec.size(); h.block(6000, s == 0 ? keys : std::vector<Key>{}); std::set<int> now; for (size_t r = from; r < h.rec.size(); ++r) if (h.rec[r].on) now.insert(h.rec[r].note); notes.insert(notes.end(), now.begin(), now.end()); notes.push_back(-1); }
+          }
+          for (int j = 0; i >= 223 && j < i; ++j) if (plays[(size_t) j] == notes) { ++repeats; std::printf("      %s plays the same as %s\n", all[(size_t) i].name, all[(size_t) j].name); }
+          plays.push_back(notes);
+      }
+      check(repeats == 0, "no added pattern repeats another", repeats); }
+
+    { Host h; h.load(findPattern("Rock Beat")); h.play(96000, 512, chord(0, {36, 38, 42, 46})); std::map<long long, std::set<int>> at; for (const auto& r : h.rec) if (r.on) at[r.time / 6000].insert(r.note);
+      check(at[0] == std::set<int>{36, 42} && at[4] == std::set<int>{38, 42} && at[8] == std::set<int>{36, 42} && at[12] == std::set<int>{38, 42} && at[14] == std::set<int>{46}, "a drum groove plays a General MIDI kit from its four keys"); }
 
     { int lost = 0; for (int i = 0; i < total; ++i) { Host h; h.load(i); if (matchPattern(h.p.params) != i) { ++lost; std::printf("      %s reads back as %d\n", all[(size_t) i].name, matchPattern(h.p.params)); } }
       check(lost == 0, "each pattern, once loaded, is recognised by name", lost);
