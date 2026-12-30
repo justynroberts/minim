@@ -21,7 +21,8 @@ enum ParamId : int {
     pPhrase, pKey, pReach,
     pChannel, pShift,
     pStepBase,
-    kNumParams = pStepBase + kSteps * kStepParamCount
+    pSlotKeys = pStepBase + kSteps * kStepParamCount, pSlotWhen, pControl, pSmooth, // from 0.5
+    kNumParams
 };
 inline int stepParam(int step, int which) { return pStepBase + step * kStepParamCount + which; }
 
@@ -38,6 +39,11 @@ inline const std::vector<std::string>& channelNames() {
     static const std::vector<std::string> v = [] { std::vector<std::string> c{"As played"}; for (int i = 1; i <= 16; ++i) c.push_back(std::to_string(i)); return c; }();
     return v;
 }
+
+inline const std::vector<std::string>& slotKeyNames() { static const std::vector<std::string> v{"Off", "C-2 to G-2", "C-1 to G-1", "C0 to G0"}; return v; }
+inline int slotKeyBase(int i) { return i < 1 ? -1 : 12 * (std::min(i, 3) - 1); } // the MIDI note that chooses slot 1
+enum SlotWhen { swNow, swBeat, swBar, swFourBars };
+inline const std::vector<std::string>& slotWhenNames() { static const std::vector<std::string> v{"At once", "Next beat", "Next bar", "Next 4 bars"}; return v; }
 
 enum class Kind { Float, Int, Bool, Choice };
 
@@ -94,6 +100,10 @@ inline std::vector<ParamDef> build() {
         d[(size_t) stepParam(t, tAccent)] = B(k + "Accent", n + "accent", t % 4 == 0);
         d[(size_t) stepParam(t, tTie)] = B(k + "Tie", n + "tie", false);
     }
+    d[pSlotKeys] = C("slotKeys", "Slot keys", slotKeyNames(), 0);
+    d[pSlotWhen] = C("slotWhen", "Change slot", slotWhenNames(), swBar);
+    d[pControl] = I("control", "Control number", 1, 119, 74);
+    d[pSmooth] = B("smooth", "Smooth control", false);
     return d;
 }
 } // namespace detail

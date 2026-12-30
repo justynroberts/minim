@@ -4,13 +4,14 @@
 #include "Generate.h"
 #include "Own.h"
 #include "Patterns.h"
+#include "Slots.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
 // An instrument that makes no sound of its own: keys in, the pattern's notes out as MIDI for whatever is listening.
-class MinimProcessor : public juce::AudioProcessor, private juce::AsyncUpdater {
+class MinimProcessor : public juce::AudioProcessor, private juce::AsyncUpdater, private juce::Timer {
 public:
     MinimProcessor();
-    ~MinimProcessor() override { cancelPendingUpdate(); }
+    ~MinimProcessor() override { stopTimer(); cancelPendingUpdate(); }
 
     void prepareToPlay(double sampleRate, int) override { player.prepare(sampleRate); }
     void releaseResources() override {}
@@ -78,6 +79,17 @@ public:
     int unreadable = 0, savedVersion = 0;
     static bool useTrash;                                    // the tests leave the user's Trash alone
 
+    // ---- eight patterns to change between while playing ----
+    // The settings and steps in the window are always those of the slot that is playing, so whatever is changed stays in it.
+    int slot() const { return current; }
+    int waitingSlot() const { return slots.dispPending.load(std::memory_order_relaxed); }
+    bool slotFilled(int i) const { return i == current || filled[(size_t) i].filled; }
+    juce::String slotName(int i) const { return i == current ? patternName() : filled[(size_t) i].name; }
+    enum class Chose { nothing, now, waiting, copied };
+    Chose chooseSlot(int i);                                 // an empty one starts as a copy of what is playing
+    void emptySlot(int i);
+    void followSlots();                                      // brings the parameters up to a change made by a key
+
     juce::File writeClip(juce::String& problem);             // the pattern as a MIDI file, for the chord held now
 
     juce::AudioProcessorValueTreeState apvts;
@@ -94,14 +106,24 @@ public:
     void setBrowse(const juce::String& g) { apvts.state.setProperty("group", g, nullptr); }
 
     minim::Player player;
+    minim::Slots slots;
     std::atomic<int> editorWidth { 1220 };
     static constexpr int kMinWidth = 915, kMaxWidth = 2440;
 
 private:
-    struct Before { bool everything, range; std::array<float, minim::kNumParams> v; std::shared_ptr<const minim::Phrase> own; juce::String chosen, origin; };
+    struct Before { bool everything, range; std::array<float, minim::kNumParams> v; std::shared_ptr<const minim::Phrase> own; juce::String chosen, origin; int slot; int emptied = -1; };
     static bool storesParam(int id, bool sequence) { minim::NamedPattern np {}; np.phrase = sequence ? minim::kOwnPhrase : 0; return np.sets(id); }
     static bool readSaved(const juce::File&, Saved&);
     bool matches(const Saved&, const float* params) const;
+    struct SlotData { bool filled = false; std::array<float, minim::kNumParams> v {}; std::shared_ptr<const minim::Phrase> own = std::make_shared<minim::Phrase>(minim::blankPhrase()); juce::String name, chosen, origin; };
+    SlotData playing() const;
+    void keepSlot(int i, const SlotData&);                   // in the list, and in the copy on its way to the audio thread
+    void leaveSlot() { keepSlot(current, playing()); }
+    void loadSlot(int i);
+    void adoptSlot(int i);
+    static juce::String slotText(const SlotData&);
+    static bool readSlot(const juce::String&, SlotData&);
+    void timerCallback() override { followSlots(); }
     void remember(bool everything, bool range = false);
     void replaceOwn(std::shared_ptr<const minim::Phrase>);
     void choose(const juce::String& name) { const juce::ScopedLock l(ownLock); chosenName = name; }
@@ -125,6 +147,10 @@ private:
     juce::String chosenName, origin;
     juce::SpinLock audioLock;                                // the audio thread only ever tries it
     minim::Phrase forAudio = minim::blankPhrase(); bool ownChanged = false;
+    // Slots on their way to the audio thread, under audioLock with the rest.
+    std::array<minim::SlotCopy, minim::kSlots> slotsForAudio; uint32_t slotsChanged = 0; int askedFor = -1, adopted = -1;
+    std::array<SlotData, minim::kSlots> filled; std::vector<SlotData> thrownAway; int current = 0; uint32_t seen = 0; // filled[current] is out of date: playing() has it
+    std::atomic<juce::uint32> lastBlock { 0 };
     std::vector<Before> history;
     std::vector<Saved> saved;
 

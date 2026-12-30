@@ -7,6 +7,7 @@
 //   1 to 4  held keys, together if there are several (13)      *  every held key      r  the root of the key, whatever is held
 //   +2 -1  steps up or down the sequence's scale      oabcdef  octaves, a = two down, c = as held, f = three up (obc plays two)
 //   &  joins keys that sit in different octaves: 1ob&3od plays key 1 an octave down and key 3 an octave up
+//   %60  chance in a hundred of playing, always if it is left out      x3  struck three times inside the step
 //   @112  velocity, 96 if it is left out, up to 160 for a step that is pushed as hard as an accent in the grid
 #pragma once
 #include <algorithm>
@@ -23,10 +24,22 @@ constexpr int kMaxPhraseSteps = 64;
 constexpr int kMaxPhrases = 511; // the range of the parameter, with room to add
 constexpr int kOwnPhrase = kMaxPhrases; // this place is the player's own sequence, never a factory one
 constexpr int kMaxLoud = 160;
+constexpr int kMaxRepeats = 8;
 
 struct PhraseStep { PhraseKind kind = pkSilent; bool slide = false, chord = false, fixedRoot = false; uint8_t keys = 0, octaves = 4; int shift = 0, velocity = 96;
+    uint8_t chance = 100, repeats = 1;
     uint32_t cells = 0; // only when keys and octaves cannot say it: bit key + 4 * octave
-    bool operator==(const PhraseStep& o) const { return kind == o.kind && slide == o.slide && chord == o.chord && fixedRoot == o.fixedRoot && keys == o.keys && octaves == o.octaves && shift == o.shift && velocity == o.velocity && cells == o.cells; }
+    bool operator==(const PhraseStep& o) const { return kind == o.kind && slide == o.slide && chord == o.chord && fixedRoot == o.fixedRoot && keys == o.keys && octaves == o.octaves && shift == o.shift && velocity == o.velocity && chance == o.chance && repeats == o.repeats && cells == o.cells; }
+};
+
+// Lanes that can go round at a length of their own, whatever the notes do. Only the player's own sequences use them.
+enum LaneId { lnLoud, lnMove, lnChance, lnRepeat, lnControl, kLaneCount };
+struct LaneRange { int min, max, def; };
+inline LaneRange laneRange(int lane) { static const LaneRange r[] = {{1, kMaxLoud, 96}, {-48, 48, 0}, {1, 100, 100}, {1, kMaxRepeats, 1}, {-1, 127, -1}}; return r[lane]; } // control: -1 sends nothing
+struct Lane {
+    int length = 0;                      // 0: as long as the notes. The first four then live in the steps themselves
+    int16_t v[kMaxPhraseSteps] = {};
+    bool operator==(const Lane& o) const { return length == o.length && std::equal(v, v + kMaxPhraseSteps, o.v); }
 };
 
 struct Phrase {
@@ -37,6 +50,8 @@ struct Phrase {
     int humanise;    // random velocity, plus or minus
     const char* grid;
     std::vector<PhraseStep> steps = {};
+    bool control = false;                // the control lane sends something
+    Lane lanes[kLaneCount] = {};
     bool usesKey() const { if (scale >= skMajor) return true; for (const auto& s : steps) if (s.fixedRoot) return true; return false; }
 };
 
@@ -73,12 +88,29 @@ inline bool parsePhrase(const char* grid, std::vector<PhraseStep>& out) {
                 }
             }
             if (*c == '@') { ++c; s.velocity = number(); if (s.velocity < 1 || s.velocity > kMaxLoud) return false; }
+            if (*c == '%') { ++c; const int n = number(); if (n < 1 || n > 100) return false; s.chance = (uint8_t) n; }
+            if (*c == 'x') { ++c; const int n = number(); if (n < 1 || n > kMaxRepeats) return false; s.repeats = (uint8_t) n; }
         }
         if (*c != ' ' && *c != 0) return false;
         out.push_back(s);
     }
     return !out.empty() && (int) out.size() <= kMaxPhraseSteps;
 }
+
+inline int laneLength(const Phrase& ph, int lane) { return ph.lanes[lane].length > 0 ? ph.lanes[lane].length : (int) ph.steps.size(); }
+
+// The step that falls on beat-grid step k, with each lane read at its own length. The player, the clip and the window all ask here.
+inline PhraseStep phraseStepAt(const Phrase& ph, long long k) {
+    auto wrap = [k](int n) { return (size_t) (((k % n) + n) % n); };
+    PhraseStep s = ph.steps[wrap((int) ph.steps.size())];
+    if (s.kind != pkNote) return s;
+    if (const int n = ph.lanes[lnLoud].length) s.velocity = ph.lanes[lnLoud].v[wrap(n)];
+    if (const int n = ph.lanes[lnMove].length) s.shift = ph.lanes[lnMove].v[wrap(n)];
+    if (const int n = ph.lanes[lnChance].length) s.chance = (uint8_t) ph.lanes[lnChance].v[wrap(n)];
+    if (const int n = ph.lanes[lnRepeat].length) s.repeats = (uint8_t) ph.lanes[lnRepeat].v[wrap(n)];
+    return s;
+}
+inline int controlAt(const Phrase& ph, long long k) { if (!ph.control || ph.steps.empty()) return -1; const int n = laneLength(ph, lnControl); return ph.lanes[lnControl].v[((k % n) + n) % n]; }
 
 // Projects store a sequence by its place in this list, so add to the end only.
 inline const std::vector<Phrase>& phrases() {

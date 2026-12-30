@@ -47,6 +47,22 @@ static void drag(juce::Component& c, std::vector<juce::Point<int>> path, int cli
     c.mouseDown(event(path.front())); for (size_t i = 1; i < path.size(); ++i) c.mouseDrag(event(path[i])); if (clicks == 2) c.mouseDoubleClick(event(path.front())); c.mouseUp(event(path.back()));
 }
 static std::string own(const MinimProcessor& p) { const auto ph = p.phrase(); return ph ? writeSteps(*ph) : std::string("grid"); }
+// A host that keeps its place from call to call. keys: note, then +velocity on or 0 off, all at the start of the first block.
+struct Live {
+    MinimProcessor& p; Head head; long long at = 0; std::vector<Sent> notes, controls;
+    explicit Live(MinimProcessor& q) : p(q) { p.setPlayHead(&head); p.setRateAndBufferSizeDetails(48000, 512); p.prepareToPlay(48000, 512); }
+    ~Live() { p.setPlayHead(nullptr); }
+    void run(int blocks, std::vector<std::pair<int, bool>> keys = {}) {
+        juce::AudioBuffer<float> b(2, 512);
+        for (int i = 0; i < blocks; ++i) {
+            juce::MidiBuffer m; if (i == 0) for (auto [n, down] : keys) m.addEvent(down ? juce::MidiMessage::noteOn(1, n, 0.8f) : juce::MidiMessage::noteOff(1, n), 0);
+            head.ppq = (double) at / 24000.0; p.processBlock(b, m);
+            for (const auto e : m) { const auto x = e.getMessage(); const int t = (int) at + e.samplePosition; if (x.isNoteOnOrOff()) notes.push_back({ t, x.getChannel(), x.getNoteNumber(), x.getVelocity(), x.isNoteOn() }); else if (x.isController()) controls.push_back({ t, x.getChannel(), x.getControllerNumber(), x.getControllerValue(), true }); }
+            at += 512;
+        }
+    }
+    int first(int note) const { for (const auto& e : notes) if (e.on && e.note == note) return e.time; return -1; }
+};
 static void setSteps(MinimProcessor& p, const char* steps) { Phrase ph; if (!readPhrase(std::string("0 0 57 0 | ") + steps, ph)) std::abort(); if (!p.ownActive()) p.editSteps(); p.setOwn(ph, true); }
 
 int main(int argc, char** argv) {
@@ -77,6 +93,9 @@ int main(int argc, char** argv) {
         { MinimProcessor p; setSteps(p, "1ob@120 _ 13 ~2od@70 . 1&3od&2oe@110 _ _ *ob@154 . 1+7@60 1+5 r . 4od@30 2-3"); render(p, 30, nullptr, false); snapshot(dir, "steps", p, 1220, [](MinimEditor& e) { e.content.editor.cursor = 5; }); }
         { MinimProcessor p; setSteps(p, "1ob@120 _ 13 ~2od@70 . 1&3od&2oe@110 _ _ *ob@154 . 1+7@60 1+5 r . 4od@30 2-3"); Phrase ph = *p.phrase(); setPhraseLength(ph, 64); p.setOwn(ph, true); snapshot(dir, "steps-64", p, MinimProcessor::kMinWidth); }
         { MinimProcessor p; setSteps(p, ". . . . . . . ."); snapshot(dir, "steps-empty", p); }
+        { MinimProcessor p; p.setValue(pSlotKeys, 1); p.loadPattern(findPattern("Helix")); p.chooseSlot(1); p.loadPattern(findPattern("Shifting Sands with Bass")); p.chooseSlot(2); setSteps(p, "1ob@120 _ 13%75 ~2od@70 . 1&3od&2oe@110x3 _ _ *ob@154%50 . 1+7@60x2 1+5 | L 60 90 120 70 140 | M 0 0 0 5 0 -5 7 | T 10 30 60 90 127 90 60 -1 40 80 100 20 10 50 90 120");
+          Live h(p); h.run(20, { { 57, true }, { 60, true }, { 64, true } }); p.chooseSlot(0); h.run(3); snapshot(dir, "lanes-slots", p, 1220, [](MinimEditor& e) { e.content.editor.cursor = 5; }); snapshot(dir, "lanes-small", p, MinimProcessor::kMinWidth);
+          snapshot(dir, "lanes-focus", p, 1220, [](MinimEditor& e) { e.setVisible(true); e.addToDesktop(0); e.content.editor.lane = StepEditor::kMove; e.content.editor.grabKeyboardFocus(); }); snapshot(dir, "slots-focus", p, 1220, [](MinimEditor& e) { e.setVisible(true); e.addToDesktop(0); e.content.slots.grabKeyboardFocus(); e.content.slots.cursor = 5; }); }
         { MinimProcessor p; p.loadPattern(findPattern("Overtones Fourteen")); p.editSteps(); snapshot(dir, "saving", p, 1220, [](MinimEditor& e) { e.content.save.onClick(); }); }
         { MinimProcessor p; snapshot(dir, "mine-none", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(1); });
           p.loadPattern(findPattern("Overtones Fourteen")); if (p.savePattern("Ferry Home").isNotEmpty()) std::abort(); p.newPattern(); if (p.savePattern("Late Lift").isNotEmpty()) std::abort(); p.toggleFavourite(p.findMine("Ferry Home")); MinimProcessor::patternsFolder().getChildFile("broken.minim").replaceWithText("x");
@@ -146,6 +165,35 @@ int main(int argc, char** argv) {
       p.loadPattern(0); check(own(p) == "grid", "choosing another pattern leaves it"); p.undo(); check(own(p) == "1 12 3 1 2 3", "and Undo brings back steps that were never saved");
       c.refresh(); c.clear.onClick(); check(phraseEmpty(*p.phrase()) && !c.clip.isEnabled(), "Clear empties it, and there is then nothing to drag"); bool named = true; for (auto* k : c.getChildren()) named = named && k->getTitle().isNotEmpty() && (k->getWantsKeyboardFocus() || !k->isEnabled() || k->getComponentID() == "display"); check(named, "every control beside the step editor has a name and can be reached by keyboard"); }
 
+    // ---- lanes ----
+    { MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content; auto& s = c.editor; using S = StepEditor;
+      setSteps(p, "1 2 3 ."); c.refresh();
+      drag(s, { s.laneAt(0, S::kChance) }); check(own(p) == "1%75 2 3 .", "a click on Chance brings it down a step"); drag(s, { s.laneAt(1, S::kChance), s.laneAt(1, S::kChance).translated(0, 40) }); check(own(p) == "1%75 2%60 3 .", "and pulling sets it finely"); drag(s, { s.laneAt(0, S::kChance) }, 2); check(own(p) == "1 2%60 3 .", "a double click puts it back");
+      drag(s, { s.laneAt(2, S::kRepeat) }); drag(s, { s.laneAt(2, S::kRepeat) }); check(own(p) == "1 2%60 3x3 .", "clicks on Repeats count up"); drag(s, { s.laneAt(2, S::kRepeat), s.laneAt(2, S::kRepeat).translated(0, -50) }); check(own(p) == "1 2%60 3x8 .", "and pulling goes to eight"); drag(s, { s.laneAt(3, S::kRepeat) }); check(own(p) == "1 2%60 3x8 .", "a rest has nothing to repeat");
+      drag(s, { s.laneAt(0, S::kControl, 1.0f), s.laneAt(3, S::kControl, 1.0f) }); check(p.phrase()->control && controlAt(*p.phrase(), 3) == 127, "the control lane is drawn across, rests too"); drag(s, { s.laneAt(1, S::kControl) }, 2); check(controlAt(*p.phrase(), 1) == -1 && controlAt(*p.phrase(), 0) == 127, "and a double click leaves a step out");
+      s.setLength(S::kLoud, 3); check(p.phrase()->lanes[lnLoud].length == 3, "a lane can have a length of its own"); drag(s, { s.lengthAt(S::kLoud), s.lengthAt(S::kLoud).translated(0, -24) }); check(p.phrase()->lanes[lnLoud].length == 7 && s.cellAt(0, 0, 2).x < s.cellAt(1, 0, 2).x, "pulled on its number, here to seven");
+      drag(s, { s.laneAt(5, S::kLoud, 0.5f) }); check(std::abs(p.phrase()->lanes[lnLoud].v[5] - 80) < 6, "and its steps past the end of the notes can be set"); check(s.status().startsWith("Step 6: C"), "where the notes have come round again"); drag(s, { s.cellAt(5, 0, 2) }); check(own(p).find("12%60") != std::string::npos, "and drawing there draws in the step it repeats");
+      s.lane = S::kLoud; s.keyPressed(juce::KeyPress(',', juce::ModifierKeys(), ',')); check(p.phrase()->lanes[lnLoud].length == 6, "the keys change a length too"); s.keyPressed(juce::KeyPress('/', juce::ModifierKeys(), '/')); check(p.phrase()->lanes[lnLoud].length == 0, "and put it back"); c.undo.onClick(); check(p.phrase()->lanes[lnLoud].length == 6, "Undo knows about lengths");
+      s.cursor = 0; s.keyPressed(juce::KeyPress('p', juce::ModifierKeys(), 'p')); s.keyPressed(juce::KeyPress('r', juce::ModifierKeys(), 'r')); check(own(p).rfind("1%75x2", 0) == 0, "p and r set chance and repeats from the keyboard"); check(s.status().contains("plays 75%") && s.status().contains("struck 2 times") && s.status().contains("control 74 at 127"), "and the foot of the window says so");
+      juce::MemoryBlock saved; p.getStateInformation(saved); MinimProcessor q; q.setStateInformation(saved.getData(), (int) saved.getSize()); check(samePhrase(*p.phrase(), *q.phrase()), "the project keeps every lane"); check(p.savePattern("Lanes").isEmpty(), "and so"); p.loadPattern(0); p.loadPattern(p.findMine("Lanes")); check(samePhrase(*p.phrase(), *q.phrase()), "does a saved pattern"); p.deletePattern(p.findMine("Lanes"));
+      p.setValue(pControl, 1); { Live h(p); h.run(60, { { 57, true } }); check(!h.controls.empty() && h.controls[0].time == 0 && h.controls[0].note == 1 && h.controls[0].velocity == 127, "the control goes out as MIDI, on the number that was chosen"); }
+      juce::String problem; const auto f = p.writeClip(problem); juce::FileInputStream in(f); juce::MidiFile m; int cc = 0; if (in.openedOk() && m.readFrom(in)) for (const auto* x : *m.getTrack(0)) cc += x->message.isController(); check(cc > 0, "and into the clip"); f.deleteFile();
+      c.clear.onClick(); check(phraseEmpty(*p.phrase()) && !p.phrase()->control && p.phrase()->lanes[lnLoud].length == 0, "Clear clears the lanes"); }
+
+    // ---- slots ----
+    { MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content; auto& row = c.slots; const auto click = [&](int i) { drag(row, { row.slotBounds(i).getCentre() }); c.refresh(); };
+      p.loadPattern(findPattern("Helix")); const auto helix = render(p); click(1); check(p.slot() == 1 && p.slotFilled(0) && p.patternName() == "Helix", "an empty slot starts as a copy of what is playing"); p.loadPattern(findPattern("Acid Liquid")); const auto acid = render(p);
+      click(2); setSteps(p, "1 . 3 . 4%90x2 _ | L 60 90 120"); const auto steps = render(p); click(0); check(p.slot() == 0 && p.patternName() == "Helix" && render(p) == helix, "going back finds the first as it was"); click(1); check(p.patternName() == "Acid Liquid" && render(p) == acid, "and the second"); click(2); check(p.ownActive() && render(p) == steps, "and steps of your own");
+      p.setValue(pGate, 0.21f); click(0); click(2); check(std::abs(p.value(pGate) - 0.21f) < 1e-4f, "what is changed in a slot stays in it"); p.setValue(pKey, 4); p.setValue(pLatch, 1); click(0); check((int) p.value(pKey) == 4 && p.value(pLatch) > 0.5f, "key and latch are not the slot's to change"); p.setValue(pLatch, 0); p.setValue(pKey, 0);
+      click(2); Phrase ph = *p.phrase(); setCell(ph.steps[1], 0, 2, true); p.setOwn(ph, true); click(1); p.undo(); check(p.slot() == 2 && own(p).rfind("1 . 3", 0) == 0, "Undo goes back to the slot the change was made in"); click(1); check(p.patternName() == "Acid Liquid", "and leaves the other alone");
+      row.cursor = 0; row.keyPressed(juce::KeyPress(juce::KeyPress::deleteKey)); check(!p.slotFilled(0), "Delete empties a slot"); p.undo(); check(p.slotFilled(0) && p.slotName(0) == "Helix", "and Undo brings it back"); row.keyPressed(juce::KeyPress('2', juce::ModifierKeys(), '2')); p.emptySlot(p.slot()); check(p.slotFilled(p.slot()), "the one that is playing cannot be emptied");
+      juce::MemoryBlock saved; p.getStateInformation(saved); MinimProcessor q; q.setStateInformation(saved.getData(), (int) saved.getSize()); check(q.slot() == p.slot() && q.slotFilled(2) && !q.slotFilled(3) && q.slotName(0) == "Helix", "a project keeps its slots"); q.chooseSlot(2); p.chooseSlot(2); check(render(q) == render(p) && samePhrase(*p.phrase(), *q.phrase()), "and each plays the same");
+      const char* old = "<Minim version=\"1\" program=\"3\"/>"; juce::MemoryBlock before; if (const auto xml = juce::parseXML(old)) juce::AudioProcessor::copyXmlToBinary(*xml, before); q.setStateInformation(before.getData(), (int) before.getSize()); check(q.slot() == 0 && !q.slotFilled(1) && !q.canUndo(), "a project from before slots opens with one"); }
+    { MinimProcessor p; setSteps(p, "1"); p.chooseSlot(1); setSteps(p, "2"); p.chooseSlot(2); setSteps(p, "3"); p.setValue(pSlotKeys, 1); p.chooseSlot(0);
+      Live h(p); h.run(40, { { 57, true }, { 60, true }, { 64, true } }); h.run(1, { { 1, true } }); h.run(10, { { 1, false } }); check(p.waitingSlot() == 1 && p.slot() == 0, "a key chooses a slot, and it waits for the bar"); h.run(150); check(h.first(60) == 96000, "the change is exactly on the bar line"); check(own(p) == "1", "before the window has caught up");
+      h.run(5); p.followSlots(); check(p.slot() == 1 && own(p) == "2", "then the window follows"); h.run(1, { { 2, true } }); h.run(200); h.run(1, { { 0, true } }); h.run(200); p.followSlots(); check(p.slot() == 0 && own(p) == "1" && p.slotFilled(2), "two changes before it looks are no trouble"); p.setOwn([] { Phrase x; readPhrase("0 0 57 0 | 4", x); return x; }(), true); h.run(60); check(h.first(69) > 0, "and edits are heard straight away again");
+      check(p.chooseSlot(2) == MinimProcessor::Chose::waiting, "a click while keys are held waits for the bar too"); p.chooseSlot(0); h.run(200); p.followSlots(); check(p.slot() == 0, "and a click on the one playing calls it off"); h.run(5, { { 57, false }, { 60, false }, { 64, false } }); check(closed(h.notes), "no note is left hanging"); bool low = false; for (const auto& n : h.notes) low = low || n.note < 12; check(!low, "and no slot key goes on to the synth"); }
+
     // ---- saved patterns ----
     { MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content; const int factory = (int) namedPatterns().size();
       check(p.savePattern("  ").isNotEmpty() && p.savePattern("roller").isNotEmpty() && p.patternCount() == factory, "a saved pattern needs a name, and not a built-in one's");
@@ -209,7 +257,7 @@ int main(int argc, char** argv) {
     c.fresh.onClick(); check(p.phrase() == nullptr && c.mode.isEnabled(), "New pattern brings the grid back");
     c.on.setToggleState(false, juce::sendNotificationSync); check(p.value(pOn) < 0.5f, "the On switch works");
     bool named = true; for (auto* k : c.getChildren()) { const bool ok = k->getTitle().isNotEmpty() && (k->getWantsKeyboardFocus() || !k->isEnabled() || k->getComponentID() == "display"); if (!ok) std::printf("      unnamed or unreachable: %s\n", typeid(*k).name()); named = named && ok; }; check(named, "every control has a name and can be reached by keyboard");
-    e->setSize(MinimProcessor::kMinWidth, 537); e.reset(); e.reset(static_cast<MinimEditor*>(p.createEditor())); check(e->getWidth() == MinimProcessor::kMinWidth, "the window opens at the size it was left");
+    e->setSize(MinimProcessor::kMinWidth, 630); e.reset(); e.reset(static_cast<MinimEditor*>(p.createEditor())); check(e->getWidth() == MinimProcessor::kMinWidth, "the window opens at the size it was left");
     MinimProcessor::favouritesFile().deleteFile();
     std::printf("%d checks, %d failed\n", checks, failures); return failures != 0;
 }

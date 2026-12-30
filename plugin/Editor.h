@@ -107,6 +107,28 @@ private:
     MinimProcessor& proc; uint64_t out[2] = {}, in[2] = {};
 };
 
+// The eight slots: a click changes to one, or starts an empty one as a copy of what is playing.
+class SlotRow : public juce::Component {
+public:
+    explicit SlotRow(MinimProcessor& p) : proc(p) { setTitle("Pattern slots"); setWantsKeyboardFocus(true); }
+    void tick();
+    void paint(juce::Graphics&) override;
+    void mouseDown(const juce::MouseEvent&) override;
+    void mouseMove(const juce::MouseEvent& e) override { hover = slotAt(e.x); repaint(); }
+    void mouseExit(const juce::MouseEvent&) override { hover = -1; repaint(); }
+    bool keyPressed(const juce::KeyPress&) override;
+    void focusGained(FocusChangeType) override { cursor = proc.slot(); repaint(); }
+    void focusLost(FocusChangeType) override { repaint(); }
+    juce::Rectangle<int> slotBounds(int i) const { return { i * (getWidth() + 6) / minim::kSlots, 0, (getWidth() + 6) / minim::kSlots - 6, getHeight() }; }
+    std::function<void(const juce::String&)> onSay;
+    int cursor = 0;
+private:
+    int slotAt(int x) const { return juce::jlimit(0, minim::kSlots - 1, x * minim::kSlots / juce::jmax(1, getWidth() + 6)); }
+    void choose(int);
+    void empty(int);
+    MinimProcessor& proc; juce::String shown; int hover = -1;
+};
+
 // Dragged onto a track, it drops the pattern there as a MIDI clip.
 class ClipButton : public juce::TextButton {
 public:
@@ -121,7 +143,7 @@ private:
 
 class Content : public juce::Component, private juce::Timer {
 public:
-    static constexpr int kWidth = 1220, kHeight = 716;
+    static constexpr int kWidth = 1220, kHeight = 840;
     explicit Content(MinimProcessor&);
     ~Content() override { setLookAndFeel(nullptr); }
     void paint(juce::Graphics&) override;
@@ -130,18 +152,17 @@ public:
 
     juce::TextButton previous { "<" }, next { ">" }, favourite { "*" }, info { "i" }, fresh { "New pattern" }, panic { "All notes off" },
                      edit { "Edit steps" }, save { "Save" }, remove { "Delete" }, undo { "Undo" }, clear { "Clear" }, keep { "Save" }, cancel { "Cancel" };
-    juce::ToggleButton on { "On" }, latch { "Latch" };
+    juce::ToggleButton on { "On" }, latch { "Latch" }, smooth { "Smooth" };
     juce::TextEditor search, nameBox;
-    GroupList groups; PatternList list; StepGrid grid; StepEditor editor; Keys keys; ClipButton clip;
-    juce::ComboBox mode, rate, key, reach, style, channel, moveBy;
-    juce::Slider gate, swing, length, octaves, rise, shift, steps;
+    GroupList groups; PatternList list; StepGrid grid; StepEditor editor; SlotRow slots; Keys keys; ClipButton clip;
+    juce::ComboBox mode, rate, key, reach, style, channel, moveBy, slotKeys, slotWhen;
+    juce::Slider gate, swing, length, octaves, rise, shift, steps, control;
 private:
     void timerCallback() override;
     void showAbout();
     void setNaming(bool);
     void finishSave();
     void say(const juce::String&);             // a line at the foot of the window, for a few seconds
-    int fieldsY() const;
     struct Place { int column, row; };
     struct Field { juce::Component* control; const char* label; Place at[2]; }; // beside the grid, beside the step editor
     std::vector<Field> fields;

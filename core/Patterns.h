@@ -18,7 +18,7 @@ struct NamedPattern {
     // On, latch, style, key, range and the output settings stay as the player has them.
     // A fixed sequence leaves the grid and its settings alone too, so the player's own grid is still there afterwards.
     bool sets(int id) const {
-        if (id == pOn || id == pLatch || id == pStyle || id == pKey || id == pReach || id == pChannel || id == pShift) return false;
+        if (id == pOn || id == pLatch || id == pStyle || id == pKey || id == pReach || id == pChannel || id == pShift || id >= pSlotKeys) return false;
         return phrase == 0 || id == pRate || id == pGate || id == pSwing || id == pRise || id == pPhrase;
     }
 };

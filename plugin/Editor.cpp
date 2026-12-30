@@ -398,6 +398,53 @@ void Keys::paint(Graphics& g) {
     }
 }
 
+// ---- the slots ----
+void SlotRow::tick() {
+    String now; now << proc.slot() << "/" << proc.waitingSlot(); for (int i = 0; i < kSlots; ++i) now << "|" << (proc.slotFilled(i) ? proc.slotName(i) : String()) << (proc.slotFilled(i) ? "+" : "-");
+    if (now != shown) { shown = now; repaint(); }
+}
+
+void SlotRow::choose(int i) {
+    cursor = i; const String from = proc.patternName(); const auto what = proc.chooseSlot(i);
+    if (onSay && what == MinimProcessor::Chose::copied) onSay("Slot " + String(i + 1) + " starts as a copy of " + from + ". Choose or change a pattern and it stays here.");
+    tick(); repaint();
+}
+
+void SlotRow::empty(int i) {
+    if (!proc.slotFilled(i)) return;
+    if (i == proc.slot()) { if (onSay) onSay("Slot " + String(i + 1) + " is playing. Change to another before emptying it."); return; }
+    proc.emptySlot(i); if (onSay) onSay("Emptied slot " + String(i + 1) + ". Undo brings it back."); tick();
+}
+
+void SlotRow::mouseDown(const MouseEvent& e) {
+    const int i = slotAt(e.x); cursor = i;
+    if (!e.mods.isPopupMenu()) { choose(i); return; }
+    PopupMenu m; m.setLookAndFeel(&getLookAndFeel());
+    m.addItem("Empty slot " + String(i + 1), proc.slotFilled(i) && i != proc.slot(), false, [safe = SafePointer<SlotRow>(this), i] { if (safe) safe->empty(i); });
+    m.showMenuAsync(PopupMenu::Options().withTargetScreenArea(localAreaToGlobal(slotBounds(i))));
+}
+
+bool SlotRow::keyPressed(const KeyPress& k) {
+    const int digit = (int) k.getTextCharacter() - '1';
+    if (k == KeyPress::leftKey || k == KeyPress::rightKey) cursor = (cursor + (k == KeyPress::leftKey ? kSlots - 1 : 1)) % kSlots;
+    else if (k == KeyPress::returnKey || k == KeyPress::spaceKey) choose(cursor);
+    else if (k == KeyPress::backspaceKey || k == KeyPress::deleteKey) empty(cursor);
+    else if (isPositiveAndBelow(digit, kSlots) && !k.getModifiers().isAnyModifierKeyDown()) choose(digit);
+    else return false;
+    repaint(); return true;
+}
+
+void SlotRow::paint(Graphics& g) {
+    for (int i = 0; i < kSlots; ++i) {
+        const auto r = slotBounds(i).toFloat().reduced(0.5f); const bool playing = i == proc.slot(), has = proc.slotFilled(i), waiting = i == proc.waitingSlot();
+        if (playing || i == hover) { g.setColour(playing ? kRaised : kBeat); g.fillRoundedRectangle(r, 5.0f); }
+        g.setColour(playing ? kPlay : waiting ? kText : has ? kLine : kLine.withAlpha(0.5f)); g.drawRoundedRectangle(r, 5.0f, playing || waiting ? 1.5f : 1.0f);
+        g.setFont(font(13, true)); g.setColour(playing ? kText : kSoft.withAlpha(has ? 1.0f : 0.5f)); g.drawText(String(i + 1), r.withWidth(20.0f).translated(3.0f, 0.0f), Justification::centred, false);
+        g.setFont(font(12)); g.setColour((playing || waiting ? kText : kSoft).withAlpha(has ? 1.0f : 0.5f)); if (has) g.drawText(waiting ? String("next") : proc.slotName(i), r.withTrimmedLeft(24.0f).withTrimmedRight(4.0f), Justification::centredLeft, true);
+    }
+    if (hasKeyboardFocus(false)) { g.setColour(kText); g.drawRoundedRectangle(slotBounds(cursor).toFloat().reduced(3.0f), 3.0f, 1.5f); }
+}
+
 // ---- the clip button ----
 void ClipButton::mouseDrag(const MouseEvent& e) {
     if (dragged || !isEnabled() || e.getDistanceFromDragStart() < 6) return;
@@ -407,9 +454,9 @@ void ClipButton::mouseDrag(const MouseEvent& e) {
 }
 
 // ---- the window ----
-namespace { constexpr int kMainX = 408, kMainW = 792, kGridY = 100, kFieldsY = 432, kRowPitch = 52, kColW = 146, kGroupsW = 116, kBarY = 64, kFootY = 682; int columnX(int c) { return kMainX + roundToInt((float) c * 161.5f); } }
+namespace { constexpr int kMainX = 408, kMainW = 792, kSlotsY = 100, kGridY = 138, kFieldsY = 578, kRowPitch = 52, kColW = 146, kGroupsW = 116, kBarY = 64, kKeysY = 740, kFootY = 813; int columnX(int c) { return kMainX + roundToInt((float) c * 161.5f); } }
 
-Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p.loadSaved(), p)), grid(p), editor(p), keys(p), clip(p), proc(p) {
+Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p.loadSaved(), p)), grid(p), editor(p), slots(p), keys(p), clip(p), proc(p) {
     setLookAndFeel(&look);
     // Where each setting sits beside the grid, then beside the step editor. A column of -1: not shown there, because it would do nothing.
     auto place = [&](Component& c, const char* label, Place onGrid, Place onSteps) { c.setWantsKeyboardFocus(true); addChildComponent(c); fields.push_back({ &c, label, { onGrid, onSteps } }); };
@@ -428,6 +475,10 @@ Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p.loa
     combo(mode, pMode, "Mode", { 0, 0 }, none);         slider(gate, pGate, "Gate", { 1, 0 }, { 1, 0 });      slider(rise, pRise, "Rise", { 2, 0 }, { 3, 0 });  combo(style, pStyle, "Style for new patterns", { 3, 0 }, none); combo(channel, pChannel, "Output channel", { 4, 0 }, { 4, 0 });
     combo(rate, pRate, "Rate", { 0, 1 }, { 0, 0 });     slider(swing, pSwing, "Swing", { 1, 1 }, { 2, 0 });   combo(key, pKey, "Key", { 2, 1 }, { 2, 1 });      slider(shift, pShift, "Output octave", { 4, 1 }, { 4, 1 });
     slider(length, pLen, "Length", { 0, 2 }, none);     slider(octaves, pOct, "Octaves", { 1, 2 }, none);     combo(reach, pReach, "Range", { 2, 2 }, { 3, 1 });
+    combo(slotKeys, pSlotKeys, "Keys that choose a slot", { 3, 2 }, { 3, 2 }); combo(slotWhen, pSlotWhen, "Change slot", { 4, 2 }, { 4, 2 });
+    slider(control, pControl, "Control number (CC)", none, { 0, 2 });
+    smooth.setTitle("Smooth control between steps"); place(smooth, "Between control steps", none, { 1, 2 }); buttonLinks.push_back(std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, idOf(pSmooth), smooth));
+    slots.onSay = [this](const String& t) { say(t); };
     // These two belong to the sequence itself, not to the host's parameters.
     dress(steps); steps.setTitle("Steps"); steps.setRange(1, kMaxPhraseSteps, 1); steps.setTextValueSuffix(" steps"); place(steps, "Length", none, { 0, 1 });
     steps.onDragStart = [this] { stepsFrom = proc.phrase(); stepsMoved = false; };
@@ -454,7 +505,7 @@ Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p.loa
     info.onClick = [this] { showAbout(); }; fresh.onClick = [this] { proc.newPattern(); timerCallback(); }; panic.onClick = [this] { proc.allNotesOff(); };
     edit.onClick = [this] { proc.editSteps(); timerCallback(); if (editor.isShowing()) editor.grabKeyboardFocus(); };
     undo.onClick = [this] { proc.undo(); timerCallback(); };
-    clear.onClick = [this] { if (const auto now = proc.phrase(); now && proc.ownActive()) { Phrase ph = *now; for (auto& s : ph.steps) s = PhraseStep(); proc.setOwn(ph, true); } timerCallback(); };
+    clear.onClick = [this] { if (const auto now = proc.phrase(); now && proc.ownActive()) { Phrase ph = *now; clearPhrase(ph); proc.setOwn(ph, true); } timerCallback(); };
     save.onClick = [this] { setNaming(true); }; cancel.onClick = [this] { setNaming(false); }; keep.onClick = [this] { finishSave(); };
     remove.onClick = [this] { const String name = proc.patternName(); say(proc.deletePattern(proc.patternIndex()) ? "Moved " + name + " to the " + (SystemStats::getOperatingSystemType() & SystemStats::Windows ? "Recycle Bin" : "Trash") + ". It is still playing here." : name + " could not be deleted"); timerCallback(); };
     clip.onClick = [this] { if (!clip.dragged) say("Drag this button onto a track to drop the pattern there as a MIDI clip"); }; clip.onProblem = [this](const String& t) { say(t); };
@@ -469,7 +520,7 @@ Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p.loa
     list.onView = [this] { groups.show(list.group(), list.searching()); };
     groups.onChoose = [this](const String& g) { if (list.searching()) { search.setText({}, false); list.setFilter({}); } list.setGroup(g); };
     groups.show(list.group(), false);
-    addAndMakeVisible(search); addAndMakeVisible(groups); addAndMakeVisible(list); addAndMakeVisible(grid); addChildComponent(editor); addAndMakeVisible(keys);
+    addAndMakeVisible(search); addAndMakeVisible(groups); addAndMakeVisible(list); addAndMakeVisible(grid); addChildComponent(editor); addAndMakeVisible(slots); addAndMakeVisible(keys);
 
     setSize(kWidth, kHeight); timerCallback(); startTimerHz(30);
 }
@@ -493,9 +544,10 @@ void Content::finishSave() {
 
 // One timer. Each part repaints only when what it shows has changed.
 void Content::timerCallback() {
+    proc.followSlots();
     const auto ph = proc.phrase(); const bool own = ph != nullptr && proc.ownActive();
     if (own != shownOwn) { shownOwn = own; grid.setVisible(!own); editor.setVisible(own); resized(); repaint(); }
-    list.tick(); if (own) editor.tick(); else grid.tick(); keys.tick();
+    list.tick(); if (own) editor.tick(); else grid.tick(); keys.tick(); slots.tick();
     if (own) {
         if (stepsFrom == nullptr) steps.setValue((double) ph->steps.size(), dontSendNotification);
         moveBy.setSelectedId((int) ph->scale + 1, dontSendNotification);
@@ -503,7 +555,7 @@ void Content::timerCallback() {
     const String foot = noticeLeft > 0 && --noticeLeft > 0 ? notice : own ? editor.status() : String("Minim makes no sound itself: it sends MIDI. In Live, set another track's MIDI From to this track.");
     if (foot != shownFoot) { shownFoot = foot; repaint(kMainX - 8, kFootY - 4, kWidth - kMainX + 8, 28); }
     const int index = proc.patternIndex(); const bool kept = proc.isFavourite(index), fixed = ph != nullptr; const int modeNow = (int) proc.value(pMode); const String name = proc.patternName();
-    edit.setEnabled(!own); clear.setEnabled(own && !phraseEmpty(*ph)); undo.setEnabled(proc.canUndo()); remove.setEnabled(proc.isMine(index)); clip.setEnabled(!own || !phraseEmpty(*ph));
+    edit.setEnabled(!own); clear.setEnabled(own && (!phraseEmpty(*ph) || ph->control)); undo.setEnabled(proc.canUndo()); remove.setEnabled(proc.isMine(index)); clip.setEnabled(!own || !phraseEmpty(*ph));
     if (name == shownName && index == shownIndex && fixed == shownFixed && modeNow == shownMode && kept == shownFavourite) return;
     shownName = name; shownIndex = index; shownFixed = fixed; shownMode = modeNow; shownFavourite = kept;
     favourite.setToggleState(kept, dontSendNotification); favourite.setEnabled(index >= 0); // a pattern has to have a name to be kept under
@@ -529,7 +581,7 @@ void Content::paint(Graphics& g) {
     g.setColour(kSoft); g.setFont(font(14)); g.drawText(kind, kMainX + 112 + jmin(330, roundToInt(nameW)) + 12, 13, 170, 28, Justification::centredLeft);
     g.setColour(kLine); g.fillRect(0, 52, kWidth, 1); g.fillRect(kMainX - 20, 53, 1, kHeight - 53); g.fillRect(12 + kGroupsW + 6, 102, 1, kHeight - 114);
     g.setFont(font(13));
-    for (const auto& f : fields) if (const Place at = f.at[shownOwn]; at.column >= 0) { g.setColour(kSoft.withAlpha(f.control->isEnabled() ? 1.0f : 0.45f)); g.drawText(f.label, columnX(at.column), fieldsY() + at.row * kRowPitch, kColW + 12, 16, Justification::centredLeft, false); }
+    for (const auto& f : fields) if (const Place at = f.at[shownOwn]; at.column >= 0) { g.setColour(kSoft.withAlpha(f.control->isEnabled() ? 1.0f : 0.45f)); g.drawText(f.label, columnX(at.column), kFieldsY + at.row * kRowPitch, kColW + 12, 16, Justification::centredLeft, false); }
     if (naming) {
         const String problem = proc.nameProblem(nameBox.getText());
         g.setColour(kSoft); g.drawText(problem.isNotEmpty() ? problem : proc.findMine(MinimProcessor::cleanName(nameBox.getText())) >= 0 ? String("Replaces the one you saved") : String(), kMainX + 358, kBarY, 208, 28, Justification::centredLeft, true);
@@ -539,20 +591,18 @@ void Content::paint(Graphics& g) {
     g.setColour(kSoft); g.drawText("keys held", kMainX + kMainW - 180, kFootY, 70, 18, Justification::centredLeft, false); g.drawText("notes sent", kMainX + kMainW - 80, kFootY, 80, 18, Justification::centredLeft, false);
 }
 
-int Content::fieldsY() const { return kFieldsY + (shownOwn ? kRowPitch : 0); } // the step editor needs more height and has a row fewer below it
-
 void Content::resized() {
     previous.setBounds(kMainX, 12, 30, 28); next.setBounds(kMainX + 36, 12, 30, 28); favourite.setBounds(kMainX + 72, 12, 30, 28);
     info.setBounds(kWidth - 46, 12, 30, 28); on.setBounds(kWidth - 196, 12, 56, 28); latch.setBounds(kWidth - 132, 12, 74, 28);
     search.setBounds(12, 64, kMainX - 44, 30); groups.setBounds(12, 102, kGroupsW, kHeight - 114);
     list.setBounds(12 + kGroupsW + 14, 102, kMainX - 20 - (12 + kGroupsW + 14), kHeight - 114);
-    grid.setBounds(kMainX, kGridY, kMainW, kFieldsY - 14 - kGridY); editor.setBounds(kMainX, kGridY, kMainW, kFieldsY + kRowPitch - 12 - kGridY);
-    for (const auto& f : fields) { const Place at = f.at[shownOwn]; f.control->setVisible(at.column >= 0); if (at.column >= 0) f.control->setBounds(columnX(at.column), fieldsY() + at.row * kRowPitch + 18, kColW, 28); }
+    grid.setBounds(kMainX, kGridY, kMainW, kFieldsY - 14 - kGridY); editor.setBounds(kMainX, kGridY, kMainW, kFieldsY - 12 - kGridY); slots.setBounds(kMainX, kSlotsY, kMainW, 28);
+    for (const auto& f : fields) { const Place at = f.at[shownOwn]; f.control->setVisible(at.column >= 0); if (at.column >= 0) f.control->setBounds(columnX(at.column), kFieldsY + at.row * kRowPitch + 18, kColW, 28); }
     fresh.setVisible(!shownOwn); fresh.setBounds(columnX(3), kFieldsY + kRowPitch + 18, kColW, 28);
     int x = kMainX; for (auto [button, w] : std::initializer_list<std::pair<Component*, int>> { { &edit, 92 }, { &save, 64 }, { &remove, 70 }, { &undo, 64 }, { &clear, 64 } }) { button->setBounds(x, kBarY, w, 28); x += w + 6; }
     nameBox.setBounds(kMainX, kBarY, 212, 28); keep.setBounds(kMainX + 218, kBarY, 62, 28); cancel.setBounds(kMainX + 286, kBarY, 66, 28);
     panic.setBounds(kMainX + kMainW - 108, kBarY, 108, 28); clip.setBounds(kMainX + kMainW - 220, kBarY, 106, 28);
-    keys.setBounds(kMainX, 604, kMainW, 70);
+    keys.setBounds(kMainX, kKeysY, kMainW, 66);
 }
 
 MinimEditor::MinimEditor(MinimProcessor& p) : AudioProcessorEditor(p), content(p), proc(p) {

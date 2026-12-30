@@ -11,7 +11,9 @@ The player and the first 223 patterns come from [Tenet](https://github.com/justy
 | Patterns | 366 factory patterns in 13 groups: 123 sixteen-step grids you can edit and 243 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
 | Grid | 16 steps and 8 rungs. Rung 1 is the lowest held key, rung 2 the next, and past the top of the chord the rungs carry on an octave up, so one grid follows any chord. Accent and tie per step |
 | Modes | Pattern, Up, Down, Up-down, Played, Random, Chord |
-| Step editor | Your own sequences of up to 64 steps: any of four keys in each of six octaves, stacked as you like, with loudness, hold, slide, whole chord and move for each step. Edit steps copies whatever is playing, a grid or a built-in sequence, so you can start from one you like |
+| Step editor | Your own sequences of up to 64 steps: any of four keys in each of six octaves, stacked as you like, with loudness, hold, slide, whole chord, move, chance and repeats for each step, and a lane that sends a MIDI control. Edit steps copies whatever is playing, a grid or a built-in sequence, so you can start from one you like |
+| Lane lengths | Loudness, move, chance, repeats and control can each go round at a length of their own, so 16 notes against 5 loudness steps keeps changing |
+| Slots | Eight patterns ready to change between, by a click or by keys, on the next beat, bar or four bars |
 | My patterns | Save keeps a pattern under a name, in every project. Each is a small text file you can share |
 | Drag MIDI | Drag the button onto a track to drop the pattern there as a clip, for the chord you hold |
 | New pattern | Writes a fresh grid in one of twelve styles: Rolling, Anthem, Pluck, Offbeat, Gated, Random, Triplet, Psy bass, Stabs, Call, Climb, Euclid |
@@ -44,10 +46,18 @@ Get the latest from [Releases](https://github.com/justynroberts/minim/releases/l
 
 - **Rows** are the keys you hold, numbered from the lowest, once for each octave. The names show the note each row sends now. A faint name is a row that Range brings down: set Range to No limit to let it through.
 - **Click** to add or remove a note, **drag across** to draw several. The arrows beside the rows, or the mouse wheel, show higher and lower octaves.
-- **Loudness** is a bar you drag. **Hold** makes the note before it longer. **Slide** joins a note to the one before, which glides on a legato sound. **Chord** plays every key you hold. **Move** shifts a step: drag up or down, and double-click for none. Move counts in semitones, chord notes or a scale.
+- **Loudness** is a bar you drag. **Hold** makes the note before it longer. **Slide** joins a note to the one before, which glides on a legato sound. **Chord** plays every key you hold. **Move** shifts a step: drag up or down, and double-click for none. **Chance** is how often a step plays, in a hundred, and **Repeats** strikes it up to eight times inside its own length: click to step through the usual values or drag for any. Move counts in semitones, chord notes or a scale.
+- **Control** sends a MIDI control on each step, to open a filter for example. Draw it like loudness, and double-click a step to send nothing there. Control number chooses which (74 is often the filter, 1 is the mod wheel), and Smooth glides from step to step.
+- **The number beside a lane** is its length. Click it for a list, or drag it up or down. Where a lane or the notes come round again they are drawn faintly.
 - **Length** repeats what is there when you make it longer, so nothing changes until you edit it.
-- **Keyboard:** arrows move, Return adds or removes a note, Delete clears a step, H holds, S slides, C is the chord, + and - set the loudness, [ and ] move, and Cmd-Z or Ctrl-Z undoes.
+- **Keyboard:** arrows move, Return adds or removes a note, Delete clears a step, H holds, S slides, C is the chord, + and - set the loudness, [ and ] move, P is chance, R repeats, < and > the control, and L picks a lane whose length , and . change and / puts back. Cmd-Z or Ctrl-Z undoes.
 - **Save** keeps it under My patterns, and **Delete** moves the file to the Trash. The files are in `Fintonlabs/Minim/Patterns` in your application data folder (`~/Library/Application Support` on a Mac, `%APPDATA%` on Windows). A project keeps its own copy of the steps, so it still plays without the file.
+
+## Slots
+
+The row of eight above the pattern holds eight patterns. Click an empty slot and it starts as a copy of what is playing; then choose or change a pattern and it stays in that slot. Click another to change to it. While you hold a chord the change waits for the next bar, or whatever Change slot says.
+
+To change from a keyboard or a clip, set **Keys that choose a slot**. C-2 to G-2 means the eight keys from C-2 (MIDI note 0) up to G-2, black keys included, for slots 1 to 8. Those keys no longer play notes, and the key of an empty slot does nothing. Right-click a slot, or press Delete on it, to empty it. Key, Range, Latch and the output settings are shared by all eight.
 
 ## Drums and guitar
 
@@ -81,14 +91,15 @@ The player has no JUCE in it, so its tests build alone in a few seconds:
 clang++ -std=c++17 -O2 -Icore tests/engine_tests.cpp -o /tmp/minim_et && /tmp/minim_et
 ```
 
-`tools/compare_tenet.cpp` plays every pattern in Tenet's own engine and in Minim and compares them note for note. It needs a Tenet checkout and takes about three minutes.
+`tools/compare_tenet.cpp` plays every pattern in Tenet's own engine and in Minim and compares them note for note. It needs a Tenet checkout and takes about three minutes, or one if its four shares run together.
 
-## Known limits in 0.4
+## Known limits in 0.5
 
 - It passes its own tests, pluginval (macOS on Apple silicon and Intel, and Windows) and `auval`, but has had little playing in a real DAW so far.
 - Rise assumes 4/4.
-- Notes stacked on one step share its loudness, length and move.
-- The step editor, saving and Drag MIDI are new and have not been used in a real DAW yet.
+- Notes stacked on one step share its loudness, length, move, chance and repeats.
+- Chance rolls afresh each time round, so a bounce is not the same twice in a row. A dragged clip holds four different times round.
+- The step editor, saving, Drag MIDI, slots and the control lane have not been used in a real DAW yet.
 
 ## Licences
 

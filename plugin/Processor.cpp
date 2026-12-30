@@ -10,7 +10,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout MinimProcessor::layout() {
     AudioProcessorValueTreeState::ParameterLayout out;
     for (int i = 0; i < kNumParams; ++i) {
         const ParamDef& d = paramDef(i);
-        const ParameterID pid(d.id, 1);
+        const ParameterID pid(d.id, i >= pSlotKeys ? 2 : 1); // 2: new in 0.5
         switch (d.kind) {
             case Kind::Bool: out.add(std::make_unique<AudioParameterBool>(pid, d.name, d.def > 0.5f)); break;
             case Kind::Choice: { StringArray names; for (const auto& c : *d.choices) names.add(c); out.add(std::make_unique<AudioParameterChoice>(pid, d.name, names, (int) d.def)); break; }
@@ -38,7 +38,12 @@ MinimProcessor::MinimProcessor()
     for (int i = 0; i < kNumParams; ++i) { raw.push_back(apvts.getRawParameterValue(paramDef(i).id)); ranged.push_back(apvts.getParameter(paramDef(i).id)); }
     made.ensureSize(8192);
     program = juce::jmax(0, patternIndex());
-    loadFavourites(); loadSaved();
+    loadFavourites(); loadSaved(); startTimerHz(25);
+}
+
+static bool readValue(int id, const juce::String& text, float& out) {
+    const auto& d = paramDef(id); const float x = text.getFloatValue(); if (!std::isfinite(x)) return false;
+    out = d.kind == Kind::Float ? juce::jlimit(d.min, d.max, x) : std::round(juce::jlimit(d.min, d.max, x)); return true;
 }
 
 juce::File& MinimProcessor::favouritesFile() {
@@ -76,24 +81,35 @@ bool MinimProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
 void MinimProcessor::send(juce::MidiBuffer& to) {
     for (int i = 0; i < out.count; ++i) {
         const MidiEvent& e = out.e[i];
-        to.addEvent(e.on ? juce::MidiMessage::noteOn(e.channel, e.note, (juce::uint8) e.velocity) : juce::MidiMessage::noteOff(e.channel, e.note), e.offset);
+        if (e.control) to.addEvent(juce::MidiMessage::controllerEvent(e.channel, e.note, e.velocity), e.offset);
+        else to.addEvent(e.on ? juce::MidiMessage::noteOn(e.channel, e.note, (juce::uint8) e.velocity) : juce::MidiMessage::noteOff(e.channel, e.note), e.offset);
     }
     out.clear();
 }
 
 void MinimProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
-    juce::ScopedNoDenormals noDenormals;
+    juce::ScopedNoDenormals noDenormals; bool ownReady = false;
     buffer.clear(); // Minim makes no sound
     const int total = buffer.getNumSamples();
-    for (int i = 0; i < kNumParams; ++i) player.params[i] = raw[(size_t) i]->load(std::memory_order_relaxed);
-    { const juce::SpinLock::ScopedTryLockType l(audioLock); if (l.isLocked() && ownChanged) { player.setOwn(forAudio); ownChanged = false; } } // busy: next block will do
+    lastBlock.store(juce::Time::getMillisecondCounter(), std::memory_order_relaxed);
+    { const juce::SpinLock::ScopedTryLockType l(audioLock); if (l.isLocked()) { // busy: next block will do
+        for (int i = 0; slotsChanged != 0; ++i, slotsChanged >>= 1) if (slotsChanged & 1u) { auto& to = slots.copy[i]; const auto& from = slotsForAudio[(size_t) i]; to.filled = from.filled; std::copy(from.v, from.v + kNumParams, to.v); copyPhrase(to.own, from.own); }
+        if (adopted >= 0) { slots.adopt(adopted); adopted = -1; }
+        if (askedFor >= 0) { slots.request(askedFor); askedFor = -1; }
+        ownReady = ownChanged;
+    } }
 
-    double bpm = 120, ppq = 0; bool playing = false;
+    double bpm = 120, ppq = 0, bar = 4, barStart = 0; bool playing = false;
     if (auto* head = getPlayHead())
         if (auto p = head->getPosition()) {
             if (auto b = p->getBpm(); b && *b > 0) bpm = *b;
             if (auto q = p->getPpqPosition(); q && p->getIsPlaying()) { ppq = *q; playing = true; }
+            if (auto t = p->getTimeSignature(); t && t->numerator > 0 && t->denominator > 0) bar = 4.0 * t->numerator / t->denominator;
+            if (auto s = p->getPpqPositionOfLastBarStart(); s && playing) barStart = *s;
         }
+    float now[kNumParams]; for (int i = 0; i < kNumParams; ++i) now[i] = raw[(size_t) i]->load(std::memory_order_relaxed);
+    slots.beginBlock(player, now, bar, barStart);
+    if (ownReady && !slots.ahead()) { const juce::SpinLock::ScopedTryLockType l(audioLock); if (l.isLocked()) { player.setOwn(forAudio); ownChanged = false; } } // while a slot is ahead of the window, its own steps play
 
     made.clear(); out.clear();
     if (stopAll.exchange(false)) player.allOff(0, out);
@@ -102,14 +118,15 @@ void MinimProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     int done = 0;
     for (const auto e : midi) {
         const auto m = e.getMessage(); const int at = juce::jlimit(0, juce::jmax(0, total - 1), e.samplePosition);
-        if (at > done) { player.run(done, at, out); done = at; send(made); }
+        if (at > done) { slots.run(player, done, at, out); done = at; send(made); }
+        if (m.isNoteOnOrOff() && slots.key(player, m.getNoteNumber(), m.isNoteOn())) continue; // it chose a slot: nothing to play
         if (m.isNoteOn()) player.keyDown(m.getNoteNumber(), m.getFloatVelocity(), m.getChannel(), at, out);
         else if (m.isNoteOff()) player.keyUp(m.getNoteNumber(), m.getChannel(), at, out);
         else if (m.isAllNotesOff() || m.isAllSoundOff()) { player.allOff(at, out); made.addEvent(m, at); }
         else made.addEvent(m, at); // bend, wheel, pedal, pressure and the rest go on to the sound unchanged
         send(made);
     }
-    player.run(done, total, out); send(made);
+    slots.run(player, done, total, out); send(made);
     midi.swapWith(made);
 }
 
@@ -184,6 +201,9 @@ void MinimProcessor::getStateInformation(juce::MemoryBlock& data) {
     state.setProperty("version", 1, nullptr); state.setProperty("program", program.load(), nullptr);
     state.setProperty("editorWidth", editorWidth.load(), nullptr); state.setProperty("seed", (int) seed, nullptr);
     { const juce::ScopedLock l(ownLock); state.setProperty("own", juce::String(writePhrase(*own)), nullptr); state.setProperty("chosen", chosenName, nullptr); }
+    state.setProperty("slot", current, nullptr);
+    const juce::ScopedLock both(ownLock);
+    for (int i = 0; i < kSlots; ++i) { const juce::String id = "slot" + juce::String(i + 1); if (i != current && filled[(size_t) i].filled) state.setProperty(id, slotText(filled[(size_t) i]), nullptr); else state.removeProperty(id, nullptr); }
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, data);
 }
 
@@ -194,10 +214,14 @@ void MinimProcessor::setStateInformation(const void* data, int size) {
     program = juce::jlimit(0, getNumPrograms() - 1, (int) state.getProperty("program", 0));
     editorWidth = juce::jlimit(kMinWidth, kMaxWidth, (int) state.getProperty("editorWidth", 1220));
     seed = (uint32_t) (int) state.getProperty("seed", 0);
+    history.clear(); thrownAway.clear();                    // what Undo remembers belongs to the session that was open
+    for (int i = 0; i < kSlots; ++i) { SlotData d; readSlot(state.getProperty("slot" + juce::String(i + 1), "").toString(), d); keepSlot(i, d); } // empty before 0.5
+    current = juce::jlimit(0, kSlots - 1, (int) state.getProperty("slot", 0));
     auto ph = std::make_shared<Phrase>(blankPhrase()); // a session from before 0.4, or a damaged one, has no sequence of its own
     readPhrase(state.getProperty("own", "").toString().toStdString(), *ph);
     replaceOwn(ph); choose(state.getProperty("chosen", "").toString());
     apvts.replaceState(state);
+    adoptSlot(current);
     // JUCE skips a switch that already reads the same, which can leave the host seeing 0.6 for on. Give it the exact value.
     for (auto* p : ranged) if (const float exact = p->convertTo0to1(p->convertFrom0to1(p->getValue())); std::abs(p->getValue() - exact) > 1e-6f) p->setValueNotifyingHost(exact);
 }
@@ -216,13 +240,15 @@ void MinimProcessor::replaceOwn(std::shared_ptr<const Phrase> ph) {
 }
 
 void MinimProcessor::remember(bool everything, bool range) {
-    if (history.size() >= 200) history.erase(history.begin());
-    const juce::ScopedLock l(ownLock); history.push_back({ everything, range, values(), own, chosenName, origin });
+    if (history.size() >= 200) { if (history.front().emptied >= 0 && !thrownAway.empty()) thrownAway.erase(thrownAway.begin()); history.erase(history.begin()); }
+    const juce::ScopedLock l(ownLock); history.push_back({ everything, range, values(), own, chosenName, origin, current });
 }
 
 void MinimProcessor::undo() {
     if (history.empty()) return;
     const Before b = history.back(); history.pop_back();
+    if (b.emptied >= 0) { if (!slotFilled(b.emptied) && !thrownAway.empty()) keepSlot(b.emptied, thrownAway.back()); if (!thrownAway.empty()) thrownAway.pop_back(); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); return; }
+    if (b.slot != current) { leaveSlot(); loadSlot(b.slot); adoptSlot(b.slot); } // it was done in another slot: go back there first
     replaceOwn(b.own); choose(b.chosen); origin = b.origin;
     for (int i = 0; i < kNumParams; ++i) if (i == pPhrase || (b.everything && storesParam(i, false)) || (b.range && i == pReach)) setValue(i, b.v[(size_t) i]);
     updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
@@ -246,6 +272,74 @@ void MinimProcessor::setOwn(const Phrase& ph, bool newGesture) {
     if (newGesture) remember(false);
     replaceOwn(std::make_shared<Phrase>(ph));
     if (newGesture) updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); // so the project knows it has something to save
+}
+
+// ---- slots ----
+MinimProcessor::SlotData MinimProcessor::playing() const {
+    SlotData d; d.filled = true; d.v = values(); d.name = patternName(); d.origin = origin;
+    const juce::ScopedLock l(ownLock); d.own = own; d.chosen = chosenName; return d;
+}
+
+void MinimProcessor::keepSlot(int i, const SlotData& d) {
+    { const juce::ScopedLock l(ownLock); filled[(size_t) i] = d; }
+    const juce::SpinLock::ScopedLockType l(audioLock); auto& to = slotsForAudio[(size_t) i];
+    to.filled = d.filled; std::copy(d.v.begin(), d.v.end(), to.v); copyPhrase(to.own, *d.own); slotsChanged |= 1u << i;
+}
+
+void MinimProcessor::loadSlot(int i) {
+    const SlotData d = filled[(size_t) i]; current = i;
+    replaceOwn(d.own); choose(d.chosen); origin = d.origin;
+    for (int id = 0; id < kNumParams; ++id) if (inSlot(id)) setValue(id, d.v[(size_t) id]);
+}
+
+void MinimProcessor::adoptSlot(int i) { const juce::SpinLock::ScopedLockType l(audioLock); adopted = i; askedFor = -1; }
+
+// With keys held the audio thread changes over, on the beat or bar that was chosen. With nothing playing, or a host that has stopped asking for sound, it is done here.
+MinimProcessor::Chose MinimProcessor::chooseSlot(int i) {
+    if (!juce::isPositiveAndBelow(i, kSlots)) return Chose::nothing;
+    followSlots();
+    if (i != current && !slotFilled(i)) {
+        leaveSlot(); keepSlot(i, playing()); current = i; adoptSlot(i);
+        updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); return Chose::copied;
+    }
+    const bool running = juce::Time::getMillisecondCounter() - lastBlock.load(std::memory_order_relaxed) < 500, held = (player.dispChord.load(std::memory_order_relaxed) & 15u) != 0;
+    if (running && held) { const juce::SpinLock::ScopedLockType l(audioLock); askedFor = i; return i == current ? Chose::nothing : Chose::waiting; } // the one playing calls off a change
+    if (i == current) return Chose::nothing;
+    leaveSlot(); loadSlot(i); adoptSlot(i);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); return Chose::now;
+}
+
+void MinimProcessor::emptySlot(int i) {
+    if (i == current || !juce::isPositiveAndBelow(i, kSlots) || !filled[(size_t) i].filled) return; // the one that is playing always holds something
+    remember(false); history.back().emptied = i; thrownAway.push_back(filled[(size_t) i]); keepSlot(i, {});
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void MinimProcessor::followSlots() {
+    const uint32_t now = slots.switched.load(std::memory_order_acquire); if (now == seen) return;
+    seen = now; const int to = (int) (now & 7u);
+    if (to != current && filled[(size_t) to].filled) { leaveSlot(); loadSlot(to); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); }
+    else if (to != current) adoptSlot(current); // emptied in the same moment as its key was pressed
+    slots.taken.store(now, std::memory_order_release); // only now may the audio thread read the parameters again
+}
+
+juce::String MinimProcessor::slotText(const SlotData& d) {
+    juce::StringArray lines { "name=" + d.name, "chosen=" + d.chosen, "origin=" + d.origin };
+    if (!d.own->steps.empty()) lines.add("steps=" + juce::String(writePhrase(*d.own))); // none until steps have been edited
+    for (int i = 0; i < kNumParams; ++i) if (inSlot(i)) lines.add(juce::String(paramDef(i).id) + "=" + juce::String(d.v[(size_t) i]));
+    return lines.joinIntoString("\n");
+}
+
+bool MinimProcessor::readSlot(const juce::String& text, SlotData& out) {
+    juce::StringArray lines; lines.addLines(text); if (text.isEmpty()) return false;
+    SlotData d; for (int i = 0; i < kNumParams; ++i) d.v[(size_t) i] = paramDef(i).def;
+    for (const auto& line : lines) {
+        const auto key = line.upToFirstOccurrenceOf("=", false, false), value = line.fromFirstOccurrenceOf("=", false, false);
+        if (key == "name") d.name = value.substring(0, 60); else if (key == "chosen") d.chosen = value; else if (key == "origin") d.origin = value;
+        else if (key == "steps") { auto ph = std::make_shared<Phrase>(); if (!readPhrase(value.toStdString(), *ph)) return false; d.own = ph; }
+        else if (const int id = findParam(key.toStdString()); id >= 0 && inSlot(id)) { if (!readValue(id, value, d.v[(size_t) id])) return false; }
+    }
+    d.filled = true; out = d; return true;
 }
 
 // ---- saved patterns ----
@@ -282,7 +376,7 @@ bool MinimProcessor::readSaved(const juce::File& f, Saved& out) {
         const auto key = lines[i].upToFirstOccurrenceOf("=", false, false).trim(), text = lines[i].fromFirstOccurrenceOf("=", false, false).trim();
         if (key == "name") out.name = cleanName(text);
         else if (key == "steps") { if (!readPhrase(text.toStdString(), out.phrase)) return false; out.sequence = true; }
-        else if (const int id = findParam(key.toStdString()); id >= 0) { const auto& d = paramDef(id); const float x = text.getFloatValue(); if (!std::isfinite(x)) return false; out.v[(size_t) id] = d.kind == Kind::Float ? juce::jlimit(d.min, d.max, x) : std::round(juce::jlimit(d.min, d.max, x)); }
+        else if (const int id = findParam(key.toStdString()); id >= 0) { if (!readValue(id, text, out.v[(size_t) id])) return false; }
     }
     out.v[pPhrase] = out.sequence ? (float) kOwnPhrase : 0.0f;
     return out.name.isNotEmpty();
@@ -349,7 +443,7 @@ juce::File MinimProcessor::writeClip(juce::String& problem) {
     const Clip clip = renderClip(v.data(), ph && ownActive() ? *ph : blankPhrase(), keys, count, 0.79f); // 100 of 127, what a host gives a drawn note
     if (clip.events.empty()) { problem = "There are no notes to drag yet"; return {}; }
     juce::MidiMessageSequence track; track.addEvent(juce::MidiMessage::textMetaEvent(3, patternName()));
-    for (const auto& e : clip.events) track.addEvent(e.on ? juce::MidiMessage::noteOn(e.channel, e.note, (juce::uint8) e.velocity) : juce::MidiMessage::noteOff(e.channel, e.note), e.offset);
+    for (const auto& e : clip.events) track.addEvent(e.control ? juce::MidiMessage::controllerEvent(e.channel, e.note, e.velocity) : e.on ? juce::MidiMessage::noteOn(e.channel, e.note, (juce::uint8) e.velocity) : juce::MidiMessage::noteOff(e.channel, e.note), e.offset);
     track.addEvent(juce::MidiMessage::endOfTrack(), clip.ticks); // the clip is as long as the pattern, even if it ends in silence
     juce::MidiFile midi; midi.setTicksPerQuarterNote(kTicksPerBeat); midi.addTrack(track);
     const auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Minim clips").getChildFile(cleanName(patternName()) + ".mid");

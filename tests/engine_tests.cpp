@@ -4,6 +4,7 @@
 #include "Own.h"
 #include "Generate.h"
 #include "Patterns.h"
+#include "Slots.h"
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -15,28 +16,31 @@ using namespace minim;
 static int checks = 0, failures = 0;
 static void check(bool ok, const char* what, double got = 0) { ++checks; if (!ok) ++failures; std::printf("%s %s (%g)\n", ok ? "ok:  " : "FAIL:", what, got); }
 
-struct Rec { long long time; int channel, note, velocity; bool on; };
+struct Rec { long long time; int channel, note, velocity; bool on; bool operator==(const Rec& o) const { return time == o.time && channel == o.channel && note == o.note && velocity == o.velocity && on == o.on; } };
 struct Key { long long time; int note; bool down; float velocity = 0.8f; int channel = 1; };
 
 // Drives a player as a host would: blocks of any size, keys on their own samples, a tempo and a song position.
 struct Host {
-    Player p; std::vector<Rec> rec; MidiOut out; long long clock = 0; double rate = 48000, bpm = 120, ppq = 0; bool playing = true; bool bad = false;
+    Player p; Slots slots; bool useSlots = false; double bar = 4; std::vector<Rec> rec, controls; MidiOut out; long long clock = 0; double rate = 48000, bpm = 120, ppq = 0; bool playing = true; bool bad = false;
     Host() { p.prepare(rate); }
     void block(int n, const std::vector<Key>& keys = {}) {
-        out.clear(); p.beginBlock(bpm, playing, ppq, out);
+        out.clear(); if (useSlots) { float raw[kNumParams]; std::copy(p.params, p.params + kNumParams, raw); slots.beginBlock(p, raw, bar, std::floor(ppq / bar) * bar); } p.beginBlock(bpm, playing, ppq, out);
+        auto run = [&](int a, int b) { if (useSlots) slots.run(p, a, b, out); else p.run(a, b, out); };
         int done = 0;
         for (const auto& k : keys) {
             if (k.time < clock || k.time >= clock + n) continue;
-            const int at = (int) (k.time - clock); p.run(done, at, out); done = at;
+            const int at = (int) (k.time - clock); run(done, at); done = at;
+            if (useSlots && slots.key(p, k.note, k.down)) continue;
             if (k.down) p.keyDown(k.note, k.velocity, k.channel, at, out); else p.keyUp(k.note, k.channel, at, out);
         }
-        p.run(done, n, out); take(n);
+        run(done, n); take(n);
         clock += n; if (playing) ppq += n * bpm / 60.0 / rate;
     }
     void take(int n) {
         int last = 0;
         for (int i = 0; i < out.count; ++i) {
             const auto& e = out.e[i];
+            if (e.control) { if (e.offset < last || e.offset >= std::max(n, 1) || e.note < 1 || e.note > 119 || e.velocity < 0 || e.velocity > 127) bad = true; last = e.offset; controls.push_back({clock + e.offset, e.channel, e.note, e.velocity, false}); continue; }
             if (e.offset < last || e.offset >= std::max(n, 1) || e.note < 0 || e.note > 127 || e.channel < 1 || e.channel > 16 || e.velocity < 1 || e.velocity > 127) bad = true;
             last = e.offset; rec.push_back({clock + e.offset, e.channel, e.note, e.velocity, e.on});
         }
@@ -269,6 +273,51 @@ int main() {
       check(bad == 0, "random editing while it plays never breaks the sequence or hangs a note", bad); }
 
     { Phrase ph; readPhrase("0 0 57 0 | 1 2 3", ph); setPhraseLength(ph, 8); check(writeSteps(ph) == "1 2 3 1 2 3 1 2", "a longer sequence goes on repeating what was there"); }
+
+    // ---- lanes of their own length, chance, repeats and control ----
+    auto own = [](Host& h, const char* text) { Phrase ph; if (!readPhrase(text, ph)) { std::printf("      unreadable: %s\n", text); std::abort(); } h.p.setOwn(ph); h.p.params[pPhrase] = (float) kOwnPhrase; };
+    auto ons = [](const std::vector<Rec>& r) { std::vector<Rec> o; for (const auto& e : r) if (e.on) o.push_back(e); return o; };
+    { Host h; h.p.params[pReach] = 0; own(h, "0 0 57 0 | 1 2 3 4 | L 60 90 120 | M 0 0 0 0 12"); h.play(6000 * 60 - 1, 512, aMinor()); const auto o = ons(h.rec); bool ok = o.size() == 60; const int loud[] = {60, 90, 120}, base[] = {57, 60, 64, 69};
+      for (size_t i = 0; ok && i < o.size(); ++i) ok = o[i].note == base[i % 4] + (i % 5 == 4 ? 12 : 0) && std::abs(o[i].velocity - (int) std::lround(0.8 * 0.78 * loud[i % 3] / 96.0 * 127)) <= 1;
+      check(ok, "loudness and move go round at their own lengths against the notes", (double) o.size());
+      Phrase ph; readPhrase("0 0 57 0 | 1 2 3 4 | L 60 90 120 | M 0 0 0 0 12", ph); check(phraseLoopSteps(ph, 512) == 60, "and the clip is long enough for them all to come round", phraseLoopSteps(ph, 512)); }
+    { Host h; own(h, "0 0 57 0 | 1%50"); h.play(6000 * 4000LL, 4096, aMinor()); const double share = (double) ons(h.rec).size() / 4000; check(std::abs(share - 0.5) < 0.04, "a 50% step plays about half the time", share);
+      Host a; own(a, "0 0 57 0 | 1%100 2%1 3 4"); a.play(6000 * 400, 512, aMinor()); int one = 0, two = 0; for (const auto& r : ons(a.rec)) { one += r.note == 57; two += r.note == 60; } check(one == 100 && two < 8, "100% always plays and 1% hardly ever", two);
+      Host b; own(b, "0 0 57 0 | 1%50 _ _ 2"); b.play(6000 * 400, 512, aMinor()); b.allOff(); check(balanced(b.rec) >= 100, "a held step that was left out stays silent, and nothing hangs", balanced(b.rec)); }
+    { Host h; own(h, "0 0 57 0 | 1x3 . 2x4 _"); h.play(24000 - 1, 512, aMinor()); const auto o = ons(h.rec); const long long want[] = {0, 2000, 4000, 12000, 13500, 15000, 16500}; bool ok = o.size() == 7; for (size_t i = 0; ok && i < 7; ++i) ok = std::llabs(o[i].time - want[i]) <= 1;
+      check(ok, "a repeated step is struck evenly inside its own length", (double) o.size()); long long end = 0; for (const auto& r : h.rec) if (!r.on && r.note == 60) end = r.time; check(end > 21000, "and the last strike is the one that is held", (double) end);
+      Host s; s.p.params[pSwing] = 0.5f; own(s, "0 0 57 0 | 1x2 2x2"); s.play(12000 - 1, 512, aMinor()); const auto w = ons(s.rec); check(w.size() == 4 && w[1].time == 3750 && w[2].time == 7500 && w[3].time == 9750, "swing moves the strikes with the step", w.size() > 1 ? (double) w[1].time : 0); }
+    { Host h; own(h, "0 0 57 0 | 1 . 2 . | T= 10 10 -1 90"); h.play(48000 - 1, 512, aMinor()); const std::vector<Rec> want{{0, 1, 74, 10, false}, {18000, 1, 74, 90, false}, {24000, 1, 74, 10, false}, {42000, 1, 74, 90, false}};
+      check(h.controls == want, "the control lane sends each value on its step, once, even on a rest", (double) h.controls.size());
+      Host s; s.p.params[pSmooth] = 1; s.p.params[pControl] = 1; own(s, "0 0 57 0 | 1 2 | T= 0 100"); s.play(6000, 512, aMinor()); bool rising = s.controls.size() > 8 && s.controls.size() < 40; for (size_t i = 1; i < s.controls.size(); ++i) rising = rising && s.controls[i].velocity > s.controls[i - 1].velocity && s.controls[i].note == 1;
+      check(rising, "smoothed, it climbs between them without flooding the synth", (double) s.controls.size()); }
+    { int differ = 0; const char* texts[] = {"0 0 57 0 | 1%70x3 ~2x5 _ 3@120x2 . | L 60 90 120 | C 100 40 80 | T 1 40 90 30 60 120 5", "0 0 57 0 | 1x8 1x7 *x3 ~2 | R 1 2 5 | T= 0 127 64 -1"};
+      for (const char* text : texts) for (float gate : {0.45f, 1.0f}) for (float swing : {0.0f, 0.4f}) { std::vector<Rec> notes, cc; for (int size : {1, 37, 512, 4096}) {
+          Host h; h.bpm = 133; h.p.params[pGate] = gate; h.p.params[pSwing] = swing; h.p.params[pSmooth] = 1; own(h, text); while (h.clock < 120000) { h.ppq = (double) h.clock * h.bpm / 60.0 / h.rate; h.block((int) std::min<long long>(size, 120000 - h.clock), aMinor()); } if (size == 1) { notes = h.rec; cc = h.controls; } else differ += !(h.rec == notes && h.controls == cc); h.allOff(); differ += balanced(h.rec) < 25 || h.bad; } }
+      check(differ == 0, "block size never changes any of it, and nothing hangs", differ); }
+    { int bad = 0; Phrase p; for (const char* t : {"0 0 57 0 | 1%0", "0 0 57 0 | 1%101", "0 0 57 0 | 1x0", "0 0 57 0 | 1x9", "0 0 57 0 | 1 |", "0 0 57 0 | 1 | Q 1", "0 0 57 0 | 1 | L", "0 0 57 0 | 1 | L 0", "0 0 57 0 | 1 | L 161", "0 0 57 0 | 1 | L 5 | L 6", "0 0 57 0 | 1 | L= 5", "0 0 57 0 | 1 2 | T= 5", "0 0 57 0 | 1 | T 128", "0 0 57 0 | 1 | T 5 | T= 5", "0 0 57 0 | 1 | M -", "0 0 57 0 | 1 | R 1x"}) bad += readPhrase(t, p); std::string many = "0 0 57 0 | 1 | M"; for (int i = 0; i < 65; ++i) many += " 1"; bad += readPhrase(many, p); check(bad == 0, "damaged lanes are refused", bad); }
+    { std::mt19937 r(5); auto pick = [&](int n) { return (int) (r() % (unsigned) n); }; int bad = 0;
+      for (int k = 0; k < 80; ++k) { Phrase ph = phrases()[(size_t) pick((int) phrases().size())]; Host h; h.p.params[pPhrase] = (float) kOwnPhrase; h.p.params[pSmooth] = (float) pick(2); h.p.params[pGate] = pick(3) ? 0.5f : 1.0f;
+          for (int e = 0; e < 60; ++e) { const int lane = pick(kLaneCount); const auto range = laneRange(lane);
+              switch (pick(5)) { case 0: setLaneLength(ph, lane, pick(3) ? pick(65) : 0); break; case 1: setPhraseLength(ph, 1 + pick(64)); break; case 2: setHold(ph, pick((int) ph.steps.size()), pick(2) == 0); break; default: setLaneValue(ph, lane, pick(64), range.min + pick(range.max - range.min + 1)); }
+              tidyHolds(ph); Phrase back; if (!readPhrase(writePhrase(ph), back) || !samePhrase(ph, back)) ++bad; h.p.setOwn(ph); h.play(3000, 200, e == 0 ? aMinor() : std::vector<Key>{}); }
+          h.allOff(); if (balanced(h.rec) < 0 || h.bad) ++bad; }
+      check(bad == 0, "random edits to the lanes always read back and never hang a note", bad);
+      Phrase ph; readPhrase("0 0 57 0 | 1@50 2@60 3@70 4@80", ph); const auto was = writePhrase(ph); setLaneLength(ph, lnLoud, 4); setLaneLength(ph, lnLoud, 0); check(writePhrase(ph) == was, "a lane given its own length and put back is as it was"); setLaneLength(ph, lnLoud, 6); check(writePhrase(ph).find("L 50 60 70 80 50 60") != std::string::npos, "and made longer it goes on repeating"); }
+
+    // ---- slots ----
+    auto fill = [](Host& h, int slot, const char* text) { auto& c = h.slots.copy[slot]; std::copy(h.p.params, h.p.params + kNumParams, c.v); Phrase ph; readPhrase(text, ph); copyPhrase(c.own, ph); c.v[pPhrase] = (float) kOwnPhrase; c.filled = true; };
+    auto slotHost = [&](Host& h, int when) { h.useSlots = true; h.p.params[pSlotKeys] = 1; h.p.params[pSlotWhen] = (float) when; own(h, "0 0 57 0 | 1"); fill(h, 1, "0 0 57 0 | 2"); fill(h, 2, "0 0 57 0 | 3"); };
+    auto firstOf = [&](const Host& h, int note) { for (const auto& r : h.rec) if (r.on && r.note == note) return r.time; return -1LL; };
+    { auto at = [&](int when, long long press, double bar) { Host h; slotHost(h, when); h.bar = bar; auto k = aMinor(); k.push_back({press, 1, true}); k.push_back({press + 100, 1, false}); h.play(48000 * 9, 512, k); const bool clean = !h.bad && std::none_of(h.rec.begin(), h.rec.end(), [](const Rec& r) { return r.note < 12; }); return clean ? firstOf(h, 60) : -2LL; };
+      check(at(swBar, 50000, 4) == 96000, "a slot key changes the pattern exactly on the next bar", (double) at(swBar, 50000, 4)); check(at(swBeat, 50000, 4) == 72000, "or the next beat", (double) at(swBeat, 50000, 4)); check(at(swFourBars, 50000, 4) == 384000, "or the next four bars", (double) at(swFourBars, 50000, 4));
+      check(at(swBar, 50000, 3) == 72000, "a bar is three beats in three-four", (double) at(swBar, 50000, 3)); check(at(swNow, 50000, 4) == 54000, "at once, the next step is already the new one", (double) at(swNow, 50000, 4)); check(at(swBar, 96000, 4) == 96000 && at(swBar, 96001, 4) == 96001, "a key on the line itself does not wait another bar", (double) at(swBar, 96001, 4)); }
+    { Host h; slotHost(h, swBar); auto k = aMinor(); k.push_back({1000, 5, true}); k.push_back({1100, 5, false}); h.play(200000, 512, k); check(firstOf(h, 60) < 0 && h.slots.active() == 0 && balanced({}) == 0, "the key of an empty slot does nothing"); }
+    { Host h; slotHost(h, swBar); auto k = aMinor(); k.push_back({1000, 1, true}); k.push_back({2000, 0, true}); h.play(200000, 512, k); check(firstOf(h, 60) < 0, "going back to the slot that is playing calls the change off"); }
+    { Host h; slotHost(h, swNow); auto k = aMinor(); h.play(30000, 512, k); h.p.params[pGate] = 0.3f; Phrase ph; readPhrase("0 0 57 0 | 4", ph); h.p.setOwn(ph); k = {{h.clock, 1, true}, {h.clock + 6000, 0, true}}; h.play(24000, 512, k); check(h.slots.active() == 0 && h.p.params[pGate] == 0.3f && writeSteps(h.p.ownPhrase()) == "4", "a slot keeps what was changed in it"); }
+    { std::vector<Rec> one; int differ = 0; for (int size : {1, 64, 511, 4096}) { Host h; slotHost(h, swBeat); h.bpm = 131; std::vector<Key> k = aMinor(); for (int i = 0; i < 40; ++i) k.push_back({3000 + i * 9001, i % 3, true}); h.play(48000 * 8, size, k); if (size == 1) one = h.rec; else differ += !(h.rec == one); h.allOff(); differ += balanced(h.rec) < 60 || h.bad; }
+      check(differ == 0, "slots change on the same sample whatever the block size, and no note hangs", differ); }
+    { Host h; slotHost(h, swBar); h.p.params[pSlotKeys] = 0; h.play(1000, 512, {{0, 1, true}, {0, 57, true}}); h.p.params[pSlotKeys] = 1; h.play(1000, 512, {{h.clock, 1, false}, {h.clock, 57, false}}); check(h.p.heldKeys() == 0, "a key pressed before slot keys were switched on is still let go"); }
 
     // Next to nothing, but measured: a fast pattern in small blocks, best of three.
     { double best = 1e9; for (int k = 0; k < 3; ++k) { Host h; h.bpm = 180; h.p.params[pRate] = 5; h.block(64, aMinor()); const auto t0 = std::chrono::steady_clock::now();

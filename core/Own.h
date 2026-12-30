@@ -26,13 +26,47 @@ inline std::string writeSteps(const Phrase& ph) {
             for (int o = 0; o < 6; ++o) if (const int keys = (int) (s.cells >> (4 * o) & 15u)) { const auto t = keysOf(keys, 1 << o); out += (first ? "" : "&") + t.first + (first ? shift : "") + t.second; first = false; }
         } else { const auto t = keysOf(s.keys, s.octaves); out += (s.chord ? "*" : s.fixedRoot ? "r" : t.first) + shift + t.second; }
         if (s.velocity != 96) out += "@" + std::to_string(s.velocity);
+        if (s.chance != 100) out += "%" + std::to_string((int) s.chance);
+        if (s.repeats != 1) out += "x" + std::to_string((int) s.repeats);
     }
     return out;
 }
 
-// Scale, key order, root and humanise, a bar, then the steps.
+// Scale, key order, root and humanise, a bar, then the steps. A lane with a length of its own follows after another bar: its letter, then
+// its values. The control lane is written with = when it is as long as the notes. 0.4 wrote none of these, and never will need to.
+constexpr char kLaneLetters[] = "LMCRT";
+inline std::string writeLanes(const Phrase& ph) {
+    std::string out;
+    for (int l = 0; l < kLaneCount; ++l) {
+        if (l == lnControl ? !ph.control : ph.lanes[l].length == 0) continue;
+        out += std::string(" | ") + kLaneLetters[l] + (ph.lanes[l].length == 0 ? "=" : "");
+        for (int i = 0; i < laneLength(ph, l); ++i) out += " " + std::to_string(ph.lanes[l].v[i]);
+    }
+    return out;
+}
 inline std::string writePhrase(const Phrase& ph) {
-    return std::to_string((int) ph.scale) + " " + std::to_string((int) ph.order) + " " + std::to_string(ph.root) + " " + std::to_string(ph.humanise) + " | " + writeSteps(ph);
+    return std::to_string((int) ph.scale) + " " + std::to_string((int) ph.order) + " " + std::to_string(ph.root) + " " + std::to_string(ph.humanise) + " | " + writeSteps(ph) + writeLanes(ph);
+}
+
+inline bool readLane(const std::string& t, Phrase& ph) {
+    size_t i = 0; while (i < t.size() && t[i] == ' ') ++i;
+    if (i >= t.size()) return false;
+    int lane = 0; while (lane < kLaneCount && kLaneLetters[lane] != t[i]) ++lane;
+    if (lane == kLaneCount) return false;
+    ++i; const bool follows = i < t.size() && t[i] == '='; if (follows) ++i;
+    if ((follows && lane != lnControl) || (lane == lnControl ? ph.control : ph.lanes[lane].length > 0)) return false;
+    Lane l; int n = 0; const LaneRange r = laneRange(lane);
+    while (i < t.size()) {
+        if (t[i] == ' ') { ++i; continue; }
+        const bool minus = t[i] == '-'; if (minus) ++i;
+        int v = 0, digits = 0; while (i < t.size() && t[i] >= '0' && t[i] <= '9') { v = std::min(v * 10 + (t[i++] - '0'), 999); ++digits; }
+        if (minus) v = -v;
+        if (digits == 0 || v < r.min || v > r.max || n >= kMaxPhraseSteps) return false;
+        l.v[n++] = (int16_t) v;
+    }
+    if (n == 0 || (follows && n != (int) ph.steps.size())) return false;
+    l.length = follows ? 0 : n; ph.lanes[lane] = l; if (lane == lnControl) ph.control = true;
+    return true;
 }
 
 inline bool readPhrase(const std::string& text, Phrase& out) {
@@ -46,12 +80,14 @@ inline bool readPhrase(const std::string& text, Phrase& out) {
     }
     if (n != 4 || v[0] > skHarmonicMinor || v[1] > koPlayed || v[2] > 127 || v[3] > 127) return false;
     Phrase p = blankPhrase(); p.scale = (StepScale) v[0]; p.order = (KeyOrder) v[1]; p.root = v[2]; p.humanise = v[3];
-    if (!parsePhrase(text.c_str() + bar + 1, p.steps)) return false;
+    auto end = text.find('|', bar + 1);
+    if (!parsePhrase(text.substr(bar + 1, end == std::string::npos ? end : end - bar - 1).c_str(), p.steps)) return false;
+    while (end != std::string::npos) { const auto next = text.find('|', end + 1); if (!readLane(text.substr(end + 1, next == std::string::npos ? next : next - end - 1), p)) return false; end = next; }
     for (const auto& s : p.steps) if (std::abs(s.shift) > 48) return false;
     out = p; return true;
 }
 
-inline bool samePhrase(const Phrase& a, const Phrase& b) { return a.scale == b.scale && a.order == b.order && a.root == b.root && a.humanise == b.humanise && a.steps == b.steps; }
+inline bool samePhrase(const Phrase& a, const Phrase& b) { return a.scale == b.scale && a.order == b.order && a.root == b.root && a.humanise == b.humanise && a.steps == b.steps && a.control == b.control && std::equal(a.lanes, a.lanes + kLaneCount, b.lanes); }
 
 // ---- one step ----
 constexpr int kKeyRows = 4, kOctaveRows = 6;
@@ -105,13 +141,55 @@ inline void tidyHolds(Phrase& ph) {
     bool note = false; for (const auto& s : ph.steps) note = note || s.kind == pkNote;
     if (!note) for (auto& s : ph.steps) s = PhraseStep();
 }
+// ---- lanes ----
+inline int laneValue(const Phrase& ph, int lane, int i) {
+    if (ph.lanes[lane].length > 0) return ph.lanes[lane].v[i % ph.lanes[lane].length];
+    if (lane == lnControl) return ph.control ? ph.lanes[lane].v[i % (int) ph.steps.size()] : -1;
+    const auto& s = ph.steps[(size_t) (i % (int) ph.steps.size())];
+    return s.kind != pkNote ? laneRange(lane).def : lane == lnLoud ? s.velocity : lane == lnMove ? s.shift : lane == lnChance ? s.chance : s.repeats;
+}
+// Whether there is anything to set at i: a lane as long as the notes has a value only where there is a note. Control can move at any step.
+inline bool laneHas(const Phrase& ph, int lane, int i) { return lane == lnControl || ph.lanes[lane].length > 0 || ph.steps[(size_t) (i % (int) ph.steps.size())].kind == pkNote; }
+inline void setLaneValue(Phrase& ph, int lane, int i, int v) {
+    if (!laneHas(ph, lane, i)) return;
+    const LaneRange r = laneRange(lane); v = std::clamp(v, r.min, r.max); const int n = laneLength(ph, lane); i %= n;
+    if (lane == lnControl) {
+        if (!ph.control) { if (v < 0) return; ph.control = true; std::fill(ph.lanes[lane].v, ph.lanes[lane].v + n, (int16_t) -1); }
+        ph.lanes[lane].v[i] = (int16_t) v;
+        if (std::all_of(ph.lanes[lane].v, ph.lanes[lane].v + n, [](int16_t x) { return x < 0; })) { ph.control = false; ph.lanes[lane] = {}; } // nothing left to send
+        return;
+    }
+    if (ph.lanes[lane].length > 0) { ph.lanes[lane].v[i] = (int16_t) v; return; }
+    auto& s = ph.steps[(size_t) i];
+    if (lane == lnLoud) s.velocity = v; else if (lane == lnMove) s.shift = v; else if (lane == lnChance) s.chance = (uint8_t) v; else s.repeats = (uint8_t) v;
+}
+// 0 makes the lane as long as the notes again, keeping what the first time round played. Longer repeats what is there.
+inline void setLaneLength(Phrase& ph, int lane, int length) {
+    const int old = laneLength(ph, lane), notes = (int) ph.steps.size(); length = std::clamp(length, 0, kMaxPhraseSteps);
+    if (notes == 0 || length == ph.lanes[lane].length) return;
+    int v[kMaxPhraseSteps]; for (int i = 0; i < kMaxPhraseSteps; ++i) v[i] = laneValue(ph, lane, i % old);
+    if (lane == lnControl && !ph.control) return; // nothing to have a length yet
+    ph.lanes[lane] = {}; ph.lanes[lane].length = length;
+    if (length > 0 || lane == lnControl) { for (int i = 0; i < (length > 0 ? length : notes); ++i) ph.lanes[lane].v[i] = (int16_t) v[i]; if (lane == lnControl) setLaneValue(ph, lane, 0, v[0]); return; }
+    for (int i = 0; i < notes; ++i) setLaneValue(ph, lane, i, v[i]);
+}
+// How many steps until the notes and every lane come round together.
+inline int phraseLoopSteps(const Phrase& ph, int most) {
+    const int notes = (int) ph.steps.size(); long long all = notes;
+    for (int l = 0; l < kLaneCount; ++l) if (ph.lanes[l].length > 0) all = std::lcm(all, (long long) ph.lanes[l].length);
+    return all <= most ? (int) all : std::max(notes, most / notes * notes);
+}
+inline void clearPhrase(Phrase& ph) { for (auto& s : ph.steps) s = PhraseStep(); ph.control = false; for (auto& l : ph.lanes) l = {}; }
+
 // Longer goes on repeating what is there, so lengthening alone never changes what is heard.
 inline void setPhraseLength(Phrase& ph, int length) {
     length = std::clamp(length, 1, kMaxPhraseSteps); const size_t n = ph.steps.size();
     if (n == 0) { ph.steps.resize((size_t) length); return; }
+    if (ph.control && ph.lanes[lnControl].length == 0) { auto& v = ph.lanes[lnControl].v; for (int i = 0; i < kMaxPhraseSteps; ++i) v[i] = i < length ? v[(size_t) i % n] : (int16_t) 0; }
     ph.steps.reserve((size_t) length);
     while ((int) ph.steps.size() < length) { const PhraseStep s = ph.steps[ph.steps.size() - n]; ph.steps.push_back(s); }
     ph.steps.resize((size_t) length);
+    if (ph.control) setLaneValue(ph, lnControl, 0, ph.lanes[lnControl].v[0]); // cut down to nothing, it is off
 }
 inline bool phraseEmpty(const Phrase& ph) { for (const auto& s : ph.steps) if (s.kind == pkNote) return false; return true; }
 
@@ -166,8 +244,9 @@ inline Clip renderClip(const float* params, const Phrase& own, const int* played
     std::copy(params, params + kNumParams, p->params); p->params[pOn] = 1; p->params[pLatch] = 0;
     p->setOwn(own); p->prepare(2 * kTicksPerBeat); // at 120 bpm one sample is one tick
     const Phrase* ph = p->currentPhrase();
-    const int step = (int) std::lround(rateBeats((int) params[pRate]) * (float) kTicksPerBeat), loop = ph ? (int) ph->steps.size() : gridLoopSteps(params, std::max(1, keys), 256);
+    const int step = (int) std::lround(rateBeats((int) params[pRate]) * (float) kTicksPerBeat); int loop = ph ? phraseLoopSteps(*ph, 512) : gridLoopSteps(params, std::max(1, keys), 256);
     int steps = loop;
+    if (ph && (ph->lanes[lnChance].length > 0 || std::any_of(ph->steps.begin(), ph->steps.end(), [](const PhraseStep& s) { return s.kind == pkNote && s.chance < 100; }))) loop = steps = std::max(loop, std::min(4 * loop, 512 / loop * loop)); // chance: four different times round
     if (params[pSwing] > 0.001f && (steps & 1)) steps *= 2; // swing falls on every other step, so an odd loop comes round after two
     while (steps * step < (int) params[pRise] * 4 * kTicksPerBeat) steps += loop;
     clip.ticks = steps * step;

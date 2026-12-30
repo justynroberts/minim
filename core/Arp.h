@@ -7,7 +7,7 @@
 
 namespace minim {
 
-struct MidiEvent { int offset; int channel; int note; int velocity; bool on; }; // channel 1 to 16, velocity 1 to 127
+struct MidiEvent { int offset; int channel; int note; int velocity; bool on; bool control = false; }; // channel 1 to 16, velocity 1 to 127. A control change has its number in note and its value in velocity
 
 // Filled by the player during one block. Note-offs always fit: note-ons stop being added before it is full.
 struct MidiOut {
@@ -19,6 +19,12 @@ struct MidiOut {
     void add(int offset, int channel, int note, int velocity, bool on) { if (count < kMax) e[count++] = {offset, channel, note, velocity, on}; }
 };
 
+// Into a sequence that already has its room, so nothing is allocated.
+inline void copyPhrase(Phrase& to, const Phrase& p) {
+    to.order = p.order; to.scale = p.scale; to.root = p.root; to.humanise = p.humanise; to.control = p.control; std::copy(p.lanes, p.lanes + kLaneCount, to.lanes);
+    to.steps.assign(p.steps.begin(), p.steps.begin() + std::min<std::ptrdiff_t>((std::ptrdiff_t) p.steps.size(), kMaxPhraseSteps));
+}
+
 class Player {
 public:
     static constexpr int kHeld = 16;
@@ -26,6 +32,7 @@ public:
 
     // For the window. Read from any thread.
     std::atomic<int> dispStep{-1};
+    std::atomic<long long> dispCount{-1};    // the same step counted from the start of the song, for lanes of other lengths
     std::atomic<uint64_t> dispOut[2] = {};   // the notes sounding now, one bit each
     std::atomic<uint64_t> dispChord{0};      // the held keys in the order they were pressed: a count in the low 4 bits, then 7 bits a key, up to 8
 
@@ -34,7 +41,7 @@ public:
     // Can be called again with another rate. Nothing is sent: the host has already stopped every note.
     void prepare(double sampleRate) { rate = sampleRate > 1000 ? sampleRate : 48000; reset(); }
     void reset() {
-        heldCount = keysDown = noteCount = 0; pos = 0; lastStep = kNoStep; gateOff = kNever; seq = 0; lastRung = 1; lastPhraseStep = 0;
+        heldCount = keysDown = noteCount = 0; pos = 0; lastStep = kNoStep; gateOff = kNever; seq = 0; hitsLeft = 0; sentControl = -1; rampAt = kNever; dice = Rng{0x2545F491u};
         wasOn = params[pOn] > 0.5f; hostPlaying = false; rng = Rng(); lastChannel = 1;
         for (auto& t : thru) t = 0;
         show();
@@ -49,7 +56,7 @@ public:
         const bool on = params[pOn] > 0.5f;
         if (on != wasOn) {
             if (!on) { release(0, out); heldCount = keysDown = 0; }
-            wasOn = on; lastStep = kNoStep; gateOff = kNever;
+            wasOn = on; lastStep = kNoStep; gateOff = kNever; hitsLeft = 0; rampAt = kNever;
         }
     }
 
@@ -75,7 +82,7 @@ public:
     }
     // Lets go of every key and ends every note that is sounding.
     void allOff(int offset, MidiOut& out) {
-        release(offset, out); heldCount = keysDown = 0; lastStep = kNoStep; gateOff = kNever;
+        release(offset, out); heldCount = keysDown = 0; lastStep = kNoStep; gateOff = kNever; hitsLeft = 0; rampAt = kNever;
         for (int n = 0; n < 128; ++n) if (thru[n] != 0) { out.add(offset, thru[n], n, 64, false); thru[n] = 0; }
         show();
     }
@@ -89,7 +96,7 @@ public:
             for (;;) {
                 if (heldCount == 0) {
                     if (noteCount > 0) release(at, out);
-                    lastStep = kNoStep; gateOff = kNever; dispStep.store(-1, std::memory_order_relaxed);
+                    lastStep = kNoStep; gateOff = kNever; hitsLeft = 0; rampAt = kNever; sentControl = -1; dispStep.store(-1, std::memory_order_relaxed); dispCount.store(-1, std::memory_order_relaxed);
                     break;
                 }
                 const double S = (double) rateBeats((int) params[pRate]);
@@ -101,7 +108,12 @@ public:
                 if (k != lastStep) step(k, S, swing, at, out);
                 if (pe >= gateOff) { release(at, out); gateOff = kNever; }
                 const double nextStep = (double) (k + 1) * S + (((k + 1) & 1) ? swing : 0.0);
-                const double next = std::min(nextStep, gateOff);
+                if (hitsLeft > 0 && pe >= hitAt) { // the step is struck again
+                    release(at, out); if (const Phrase* ph = currentPhrase()) phraseTrigger(*ph, current, k, at, out);
+                    --hitsLeft; gateOff = hitsLeft == 0 && holdLast ? kNever : hitGate(hitAt); hitAt = hitsLeft > 0 ? hitAt + hitLength : kNever;
+                }
+                if (pe >= rampAt) { sendControl(rampFrom + (int) std::lround((double) (rampTo - rampFrom) * std::clamp((pe - rampStart) / rampLength, 0.0, 1.0)), at, out); setRamp(S); }
+                const double next = std::min(std::min(nextStep, gateOff), std::min(hitsLeft > 0 ? hitAt : kNever, rampAt));
                 const double ahead = std::ceil((next - pos) / beatsPerSample - 1e-6);
                 if (ahead >= (double) (to - from)) break;
                 at = std::max(at + 1, from + (int) ahead);
@@ -115,11 +127,20 @@ public:
 
     // The player's own sequence. Never allocates: the steps were given their room when the Player was made.
     void setOwn(const Phrase& p) {
-        own.order = p.order; own.scale = p.scale; own.root = p.root; own.humanise = p.humanise;
-        own.steps.assign(p.steps.begin(), p.steps.begin() + std::min<std::ptrdiff_t>((std::ptrdiff_t) p.steps.size(), kMaxPhraseSteps));
+        copyPhrase(own, p);
     }
+    const Phrase& ownPhrase() const { return own; }
 
+    // Another pattern takes over here. A step of it that starts at this moment plays; one already under way is left out, not played late.
+    void patternChanged() {
+        hitsLeft = 0; rampAt = kNever; lastStep = kNoStep; seq = 0;
+        const double S = (double) rateBeats((int) params[pRate]), swing = (double) params[pSwing] * 0.5 * S, pe = pos + kSlack;
+        long long k = (long long) std::floor(pe / S); if ((k & 1) && pe < (double) k * S + swing) --k;
+        const double start = (double) k * S + ((k & 1) ? swing : 0.0);
+        if (heldCount > 0 && pos - start > beatsPerSample * 1.5) { lastStep = k; if (gateOff >= kNever) gateOff = pos + 0.5 * S; }
+    }
     double position() const { return pos; }
+    double beatsEachSample() const { return beatsPerSample; }
     int soundingCount() const { return noteCount; }
     int heldKeys() const { return heldCount; }
 
@@ -138,12 +159,16 @@ private:
     Phrase own = blankPhrase();
     Held held[kHeld] = {};
     Sounding notes[kHeld] = {}, old[kHeld] = {};
-    int heldCount = 0, keysDown = 0, noteCount = 0, oldCount = 0, seq = 0, lastRung = 1, lastPhraseStep = 0, lastChannel = 1;
+    int heldCount = 0, keysDown = 0, noteCount = 0, oldCount = 0, seq = 0, lastChannel = 1;
+    PhraseStep current;                                       // the step being struck again, as it was rolled
+    int hitsLeft = 0, sentControl = -1, rampFrom = 0, rampTo = 0; bool holdLast = false;
+    double hitAt = kNever, hitLength = 0, rampAt = kNever, rampStart = 0, rampLength = 1;
     double rate = 48000, beatsPerSample = 120.0 / 60.0 / 48000.0, pos = 0, now = 0, gateOff = kNever;
     long long lastStep = kNoStep;
     bool hostPlaying = false, wasOn = true;
     uint8_t thru[128] = {};
-    Rng rng;
+    Rng rng, dice{0x2545F491u};                               // dice runs on from step to step, so a loop in the song is not the same twice
+    static constexpr double kRampSeconds = 0.01;                 // how often a smooth control may move
     const std::vector<Phrase>& phraseList = phrases(); // built here, so the audio thread never has to
 
     void release(int at, MidiOut& out) { for (int i = 0; i < noteCount; ++i) out.add(at, notes[i].channel, notes[i].note, 64, false); noteCount = 0; }
@@ -161,7 +186,11 @@ private:
         const Phrase* ph = currentPhrase();
         const int len = ph ? (int) ph->steps.size() : std::clamp((int) params[pLen], 1, kSteps);
         const int st = (int) (((k % len) + len) % len);
-        const PhraseStep* ps = ph ? &ph->steps[(size_t) st] : nullptr;
+        PhraseStep now_; const PhraseStep* ps = nullptr; hitsLeft = 0;
+        if (ph) {
+            now_ = phraseStepAt(*ph, k); ps = &now_;
+            if (now_.kind == pkNote && now_.chance < 100 && dice.uni() * 100.0f >= (float) now_.chance) { now_.kind = pkSilent; now_.slide = false; }
+        }
         const int rung = ps ? (ps->kind == pkSilent ? 0 : 1) : (int) params[stepParam(st, tNote)];
         const bool accent = ps ? ps->velocity >= 104 : params[stepParam(st, tAccent)] > 0.5f, tie = ps ? ps->kind == pkHold : params[stepParam(st, tTie)] > 0.5f;
         const float gate = params[pGate];
@@ -170,7 +199,7 @@ private:
             oldCount = 0;
             if (legato) { oldCount = noteCount; std::copy(notes, notes + noteCount, old); noteCount = 0; }
             else release(at, out);
-            if (rung > 0 && !tie) { if (ph) phraseTrigger(*ph, st, k, at, out); else gridTrigger(rung, accent, at, out); lastRung = rung; lastPhraseStep = st; }
+            if (rung > 0 && !tie) { if (ph) phraseTrigger(*ph, now_, k, at, out); else gridTrigger(rung, accent, at, out); }
             for (int i = 0; i < oldCount; ++i) out.add(at, old[i].channel, old[i].note, 64, false);
             oldCount = 0;
         }
@@ -178,9 +207,26 @@ private:
         const int next = (st + 1) % len;
         const bool nextTies = ph ? ph->steps[(size_t) next].kind == pkHold || ph->steps[(size_t) next].slide : params[stepParam(next, tTie)] > 0.5f;
         gateOff = (gate >= 0.995f || nextTies) ? kNever : start + (double) gate * S;
+        if (ps && ps->kind == pkNote && ps->repeats > 1) { // the real length of the step, which swing changes
+            const double end = (double) (k + 1) * S + (((k + 1) & 1) ? swing : 0.0);
+            current = now_; hitLength = (end - start) / ps->repeats; hitsLeft = ps->repeats - 1; holdLast = nextTies; hitAt = start + hitLength; gateOff = hitGate(start);
+            while (hitsLeft > 0 && hitAt <= now + kSlack) { --hitsLeft; hitAt += hitLength; } // joined part way through: do not hurry the ones missed
+            if (hitsLeft == 0 && holdLast) gateOff = kNever;
+        }
+        rampAt = kNever;
+        if (const int c = ph ? controlAt(*ph, k) : -1; c >= 0) {
+            sendControl(c, at, out);
+            if (const int to = controlAt(*ph, k + 1); params[pSmooth] > 0.5f && to >= 0 && to != c) { rampFrom = c; rampTo = to; rampStart = start; rampLength = (double) (k + 1) * S + (((k + 1) & 1) ? swing : 0.0) - start; setRamp(S); }
+        }
         lastStep = k;
-        dispStep.store(st, std::memory_order_relaxed);
+        dispStep.store(st, std::memory_order_relaxed); dispCount.store(k, std::memory_order_relaxed);
     }
+
+    // The next moment a smooth control moves, counted from the start of its step so that block size cannot shift it.
+    void setRamp(double S) { const double every = std::max(kRampSeconds * beatsPerSample * rate, S / 32); rampAt = rampStart + every * (std::floor((now + 2 * kSlack - rampStart) / every) + 1); if (rampAt >= rampStart + rampLength - kSlack) rampAt = kNever; }
+    double hitGate(double from) const { const double g = (double) params[pGate]; return g >= 0.995 ? kNever : from + g * hitLength; }
+    int outChannel() const { const int set = (int) params[pChannel]; return set >= 1 && set <= 16 ? set : lastChannel; }
+    void sendControl(int value, int at, MidiOut& out) { if (value == sentControl || !out.roomForOn()) return; sentControl = value; out.e[out.count++] = {at, outChannel(), (int) params[pControl], value, false, true}; }
 
     // rise: the whole figure climbs one chord tone per bar, then starts again
     int riseLift() const { const int bars = (int) params[pRise]; return bars > 0 ? (int) (((long long) std::floor((now + kSlack) / 4.0) % bars + bars) % bars) : 0; }
@@ -194,8 +240,7 @@ private:
         return patternTop(lowest, highest, span, 0);
     }
 
-    void phraseTrigger(const Phrase& ph, int st, long long k, int at, MidiOut& out) {
-        const PhraseStep& s = ph.steps[(size_t) st];
+    void phraseTrigger(const Phrase& ph, const PhraseStep& s, long long k, int at, MidiOut& out) {
         int played[kHeld], low[kHeld], n[kHeld];
         float base = 0;
         for (int i = 0; i < heldCount; ++i) { played[i] = low[i] = held[i].note; base += held[i].velocity; }
@@ -232,7 +277,7 @@ private:
         note += 12 * (int) params[pShift];
         while (note > 127) note -= 12;
         while (note < 0) note += 12;
-        const int set = (int) params[pChannel], channel = set >= 1 && set <= 16 ? set : lastChannel;
+        const int channel = outChannel();
         for (int i = 0; i < noteCount; ++i) if (notes[i].note == note && notes[i].channel == channel) return; // already in this step
         if (noteCount >= kHeld || !out.roomForOn()) return;
         // Still sounding from the step before: it ends first, so the note is struck again and not left hanging.
