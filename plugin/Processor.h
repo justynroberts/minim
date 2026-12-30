@@ -2,6 +2,7 @@
 #pragma once
 #include "Arp.h"
 #include "Generate.h"
+#include "Own.h"
 #include "Patterns.h"
 #include <juce_audio_utils/juce_audio_utils.h>
 
@@ -44,19 +45,50 @@ public:
     void loadPattern(int index);
     void stepPattern(int delta);
     int patternIndex() const;                 // -1 once the grid or its settings have been edited
-    juce::String patternName() const { const int i = patternIndex(); return i < 0 ? juce::String("Custom") : juce::String(minim::namedPatterns()[(size_t) i].name); }
+    juce::String patternName() const { const int i = patternIndex(); if (i >= 0) return patternInfo(i).name; const auto c = chosen(); return c.isEmpty() ? juce::String("Custom") : c; }
     void newPattern();                        // writes a fresh grid in the chosen style
     void allNotesOff() { stopAll.store(true); }
-    const minim::Phrase* phrase() const { const auto& all = minim::phrases(); const int i = (int) value(minim::pPhrase); return i >= 1 && i <= (int) all.size() && !all[(size_t) (i - 1)].steps.empty() ? &all[(size_t) (i - 1)] : nullptr; }
+    // The sequence that is playing, a factory one or the player's own, or null while it is the grid.
+    std::shared_ptr<const minim::Phrase> phrase() const;
+    bool ownActive() const { return (int) value(minim::pPhrase) == minim::kOwnPhrase && phrase() != nullptr; }
+
+    // ---- the player's own sequence ----
+    void editSteps();                                        // copies whatever is playing into the step editor
+    void setOwn(const minim::Phrase&, bool newGesture);      // one undo step for each gesture, not for each pixel of a drag
+    bool canUndo() const { return !history.empty(); }
+    void undo();
+
+    // ---- patterns the player has saved: one small text file each, shared by every project ----
+    // Their indexes follow the factory patterns', and change when the folder does.
+    struct Saved { juce::String name; juce::File file; std::array<float, minim::kNumParams> v {}; minim::Phrase phrase = minim::blankPhrase(); bool sequence = false; };
+    struct Info { juce::String name, group; int steps; };    // steps: 0 for a grid
+    static juce::File patternsFolder() { return favouritesFile().getSiblingFile("Patterns"); }
+    static const juce::String kMine;
+    int patternCount() const { return (int) minim::namedPatterns().size() + (int) saved.size(); }
+    bool isMine(int index) const { return index >= (int) minim::namedPatterns().size() && index < patternCount(); }
+    Info patternInfo(int index) const;
+    int findMine(const juce::String& name) const;            // an index, or -1
+    void loadSaved();
+    juce::String chosen() const { const juce::ScopedLock l(ownLock); return chosenName; } // the saved pattern this one is, or was before it was edited
+    juce::String suggestedName() const;
+    static juce::String cleanName(const juce::String&);
+    juce::String nameProblem(const juce::String& name) const; // empty when it can be used
+    juce::String savePattern(const juce::String& name);      // empty when it worked, or else why not
+    bool deletePattern(int index);
+    int unreadable = 0, savedVersion = 0;
+    static bool useTrash;                                    // the tests leave the user's Trash alone
+
+    juce::File writeClip(juce::String& problem);             // the pattern as a MIDI file, for the chord held now
 
     juce::AudioProcessorValueTreeState apvts;
 
     // Favourites are kept by name in one small file, so every project and every copy of Minim shares them.
     static juce::File& favouritesFile();      // the tests point this somewhere else
     void loadFavourites();
-    bool isFavourite(int index) const { return juce::isPositiveAndBelow(index, (int) minim::namedPatterns().size()) && favourites.contains(minim::namedPatterns()[(size_t) index].name); }
+    bool isFavourite(int index) const { return juce::isPositiveAndBelow(index, patternCount()) && favourites.contains(patternInfo(index).name); }
     void toggleFavourite(int index);
-    int favouriteCount() const { int n = 0; for (int i = 0; i < (int) minim::namedPatterns().size(); ++i) n += isFavourite(i); return n; }
+    bool writeFavourites();
+    int favouriteCount() const { int n = 0; for (int i = 0; i < patternCount(); ++i) n += isFavourite(i); return n; }
     bool favouritesSaved = true;              // false when the file could not be written: the window says so
     juce::String browse() const { return apvts.state.getProperty("group").toString(); }   // the group the pattern list was left showing: saved with the session
     void setBrowse(const juce::String& g) { apvts.state.setProperty("group", g, nullptr); }
@@ -66,6 +98,15 @@ public:
     static constexpr int kMinWidth = 915, kMaxWidth = 2440;
 
 private:
+    struct Before { bool everything, range; std::array<float, minim::kNumParams> v; std::shared_ptr<const minim::Phrase> own; juce::String chosen, origin; };
+    static bool storesParam(int id, bool sequence) { minim::NamedPattern np {}; np.phrase = sequence ? minim::kOwnPhrase : 0; return np.sets(id); }
+    static bool readSaved(const juce::File&, Saved&);
+    bool matches(const Saved&, const float* params) const;
+    void remember(bool everything, bool range = false);
+    void replaceOwn(std::shared_ptr<const minim::Phrase>);
+    void choose(const juce::String& name) { const juce::ScopedLock l(ownLock); chosenName = name; }
+    std::array<float, minim::kNumParams> values() const { std::array<float, minim::kNumParams> v; for (int i = 0; i < minim::kNumParams; ++i) v[(size_t) i] = value(i); return v; }
+
     static juce::AudioProcessorValueTreeState::ParameterLayout layout();
     void handleAsyncUpdate() override { setCurrentProgram(pending.load()); }
     void send(juce::MidiBuffer& to);
@@ -78,6 +119,14 @@ private:
     std::atomic<bool> stopAll { false };
     juce::StringArray favourites;
     uint32_t seed = 0;
+
+    juce::CriticalSection ownLock;                           // hosts save and restore off the message thread. Never taken on the audio thread
+    std::shared_ptr<const minim::Phrase> own = std::make_shared<minim::Phrase>(minim::blankPhrase());
+    juce::String chosenName, origin;
+    juce::SpinLock audioLock;                                // the audio thread only ever tries it
+    minim::Phrase forAudio = minim::blankPhrase(); bool ownChanged = false;
+    std::vector<Before> history;
+    std::vector<Saved> saved;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(MinimProcessor)
 };

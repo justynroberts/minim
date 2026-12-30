@@ -6,7 +6,8 @@
 //   .  silence      _  hold the note before      ~  before a note: slide into it from the note before
 //   1 to 4  held keys, together if there are several (13)      *  every held key      r  the root of the key, whatever is held
 //   +2 -1  steps up or down the sequence's scale      oabcdef  octaves, a = two down, c = as held, f = three up (obc plays two)
-//   @112  velocity, 96 if it is left out
+//   &  joins keys that sit in different octaves: 1ob&3od plays key 1 an octave down and key 3 an octave up
+//   @112  velocity, 96 if it is left out, up to 160 for a step that is pushed as hard as an accent in the grid
 #pragma once
 #include <algorithm>
 #include <cstdint>
@@ -20,8 +21,13 @@ enum StepScale { skSemitones, skChord, skMajor, skMinor, skHarmonicMinor };    /
 enum PhraseKind { pkSilent, pkHold, pkNote };
 constexpr int kMaxPhraseSteps = 64;
 constexpr int kMaxPhrases = 511; // the range of the parameter, with room to add
+constexpr int kOwnPhrase = kMaxPhrases; // this place is the player's own sequence, never a factory one
+constexpr int kMaxLoud = 160;
 
-struct PhraseStep { PhraseKind kind = pkSilent; bool slide = false, chord = false, fixedRoot = false; uint8_t keys = 0, octaves = 4; int shift = 0, velocity = 96; };
+struct PhraseStep { PhraseKind kind = pkSilent; bool slide = false, chord = false, fixedRoot = false; uint8_t keys = 0, octaves = 4; int shift = 0, velocity = 96;
+    uint32_t cells = 0; // only when keys and octaves cannot say it: bit key + 4 * octave
+    bool operator==(const PhraseStep& o) const { return kind == o.kind && slide == o.slide && chord == o.chord && fixedRoot == o.fixedRoot && keys == o.keys && octaves == o.octaves && shift == o.shift && velocity == o.velocity && cells == o.cells; }
+};
 
 struct Phrase {
     const char* name; const char* group;
@@ -33,6 +39,8 @@ struct Phrase {
     std::vector<PhraseStep> steps = {};
     bool usesKey() const { if (scale >= skMajor) return true; for (const auto& s : steps) if (s.fixedRoot) return true; return false; }
 };
+
+inline Phrase blankPhrase() { return {"", "", 3, 0.55f, koLow, skSemitones, 57, 0, ""}; }
 
 // False if any token cannot be read.
 inline bool parsePhrase(const char* grid, std::vector<PhraseStep>& out) {
@@ -49,10 +57,22 @@ inline bool parsePhrase(const char* grid, std::vector<PhraseStep>& out) {
             else if (*c == 'r') { s.fixedRoot = true; ++c; }
             else while (*c >= '1' && *c <= '4') s.keys = (uint8_t) (s.keys | (1 << (*c++ - '1')));
             if (!s.chord && !s.fixedRoot && s.keys == 0) return false;
-            auto number = [&] { int v = 0; while (*c >= '0' && *c <= '9') v = v * 10 + (*c++ - '0'); return v; };
+            auto number = [&] { int v = 0; while (*c >= '0' && *c <= '9') v = std::min(v * 10 + (*c++ - '0'), 999); return v; };
             if (*c == '+' || *c == '-') { const int sign = *c++ == '-' ? -1 : 1; s.shift = sign * number(); }
             if (*c == 'o') { ++c; s.octaves = 0; while (*c >= 'a' && *c <= 'f') s.octaves = (uint8_t) (s.octaves | (1 << (*c++ - 'a'))); if (s.octaves == 0) return false; }
-            if (*c == '@') { ++c; s.velocity = number(); if (s.velocity < 1 || s.velocity > 127) return false; }
+            if (*c == '&') {
+                if (s.keys == 0) return false;
+                auto add = [&s](int keys, int octaves) { for (int o = 0; o < 6; ++o) if (octaves & (1 << o)) s.cells |= (uint32_t) keys << (4 * o); };
+                add(s.keys, s.octaves);
+                while (*c == '&') {
+                    int keys = 0, octaves = 0; ++c;
+                    while (*c >= '1' && *c <= '4') keys |= 1 << (*c++ - '1');
+                    if (*c == 'o') { ++c; while (*c >= 'a' && *c <= 'f') octaves |= 1 << (*c++ - 'a'); if (octaves == 0) return false; } else octaves = 4;
+                    if (keys == 0) return false;
+                    add(keys, octaves); s.keys = (uint8_t) (s.keys | keys); s.octaves = (uint8_t) (s.octaves | octaves);
+                }
+            }
+            if (*c == '@') { ++c; s.velocity = number(); if (s.velocity < 1 || s.velocity > kMaxLoud) return false; }
         }
         if (*c != ' ' && *c != 0) return false;
         out.push_back(s);
@@ -368,10 +388,10 @@ inline int phraseNotes(const Phrase& ph, const PhraseStep& s, const int* low, co
         else if (scale == skSemitones || (scale == skMajor && c.third == 3)) scale = skMinor;
     }
     if (key > 0) root += ((key - 1 - root) % 12 + 18) % 12 - 6; // the nearest note of that name
-    int count = 0;
+    int count = 0, octaves = s.octaves;
     auto put = [&](int note) {
         for (int o = 0; o < 6; ++o) {
-            if (!(s.octaves & (1 << o))) continue;
+            if (!(octaves & (1 << o))) continue;
             int v = note + 12 * (o - 2);
             v = foldUnder(v, std::min(top, 127));
             while (v < 0) v += 12;
@@ -393,6 +413,7 @@ inline int phraseNotes(const Phrase& ph, const PhraseStep& s, const int* low, co
         return walk != 0 || ph.scale == skChord ? v : shifted(v);
     };
     if (s.chord) { for (int i = 0; i < n; ++i) put(ph.scale == skChord ? low[i] : shifted(low[i])); return count; }
+    if (s.cells != 0) { for (int k = 0; k < 4; ++k) { octaves = 0; for (int o = 0; o < 6; ++o) if (s.cells >> (k + 4 * o) & 1u) octaves |= 1 << o; if (octaves != 0) put(keyNote(k)); } return count; }
     for (int k = 0; k < 4; ++k) if (s.keys & (1 << k)) put(keyNote(k));
     return count;
 }

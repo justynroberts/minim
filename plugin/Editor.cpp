@@ -1,21 +1,12 @@
 // MIT License - Copyright (c) fintonlabs.com
 #include "Editor.h"
-#include <BinaryData.h>
+#include "Style.h"
 using namespace juce;
 using namespace minim;
 
-namespace {
-// Graphite: one ground, one raised surface, hairlines. Violet is what Minim plays, teal is what you hold.
-const Colour kGround { 0xff18181b }, kRaised { 0xff27272a }, kBeat { 0xff1f1f23 }, kLine { 0xff3f3f46 }, kText { 0xfffafafa }, kSoft { 0xffa1a1aa },
-             kPlay { 0xffa855f7 }, kHold { 0xff14b8a6 }, kIvory { 0xffd4d4d8 };
+using namespace look;
 
-Font font(float size, bool strong = false) {
-    static const Typeface::Ptr regular = Typeface::createSystemTypefaceFor(BinaryData::FamiljenGroteskRegular_ttf, BinaryData::FamiljenGroteskRegular_ttfSize);
-    static const Typeface::Ptr bold = Typeface::createSystemTypefaceFor(BinaryData::FamiljenGroteskBold_ttf, BinaryData::FamiljenGroteskBold_ttfSize);
-    return Font(FontOptions(strong ? bold : regular).withHeight(size));
-}
-String noteName(int note) { static const char* n[] = { "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B" }; return String(n[note % 12]) + String(note / 12 - 2); } // named the way Live does
-void focusRing(Graphics& g, const Component& c, Rectangle<float> r) { if (c.hasKeyboardFocus(true)) { g.setColour(kText); g.drawRoundedRectangle(r, 5.0f, 1.5f); } }
+namespace {
 Path starPath(Point<float> centre, float radius) { Path p; p.addStar(centre, 5, radius * 0.45f, radius); return p; }
 const String& idOf(int param) { static StringArray ids = [] { StringArray a; for (int i = 0; i < kNumParams; ++i) a.add(paramDef(i).id); return a; }(); return ids.getReference(param); }
 }
@@ -110,7 +101,7 @@ void StepGrid::tick() {
 }
 
 void StepGrid::paint(Graphics& g) {
-    if (const auto* ph = proc.phrase()) { paintPhrase(g, *ph); focusRing(g, *this, getLocalBounds().toFloat().reduced(0.75f)); return; }
+    if (const auto ph = proc.phrase()) { paintPhrase(g, *ph); focusRing(g, *this, getLocalBounds().toFloat().reduced(0.75f)); return; }
     const bool on = proc.value(pOn) > 0.5f; const int modeNow = (int) proc.value(pMode); const bool pitched = modeNow == amPattern;
     const int len = (int) proc.value(pLen), kRow = rowH(); const float dim = on ? 1.0f : 0.45f;
     const Chord c = chord(); const int limit = patternTop(c.low[0], c.low[c.count - 1], reachSemitones((int) proc.value(pReach)), 0);
@@ -170,7 +161,7 @@ void StepGrid::paintPhrase(Graphics& g, const Phrase& ph) {
     }
     const int captionY = laneY(1);
     g.setFont(font(13)); g.setColour(kSoft.withAlpha(dim));
-    g.drawText(String("A fixed sequence of ") + String(count) + " steps, shown for " + (c.held ? "the chord you are holding" : "an A minor chord") + ". New pattern goes back to a grid you can edit.",
+    g.drawText(String("A fixed sequence of ") + String(count) + " steps, shown for " + (c.held ? "the chord you are holding" : "an A minor chord") + ". Edit steps makes a copy you can change.",
                kGutter, captionY, getWidth() - kGutter, rowH(), Justification::centredLeft, false);
     if (hi < lo) return;
     while (hi - lo < 14) { ++hi; if (hi - lo < 14) --lo; } // a few notes should not fill the height
@@ -228,7 +219,7 @@ void StepGrid::edit(const MouseEvent& e, bool first) {
 
 // ---- the groups ----
 GroupList::GroupList(MinimProcessor& p) : proc(p) {
-    names.add(PatternList::kFavourites); counts.push_back(0); names.add(PatternList::kAll); counts.push_back((int) namedPatterns().size());
+    names = { PatternList::kFavourites, MinimProcessor::kMine, PatternList::kAll }; counts = { 0, 0, 0 }; // these three are counted as they are drawn
     for (const auto& n : namedPatterns()) { const int at = names.indexOf(n.group); if (at < 0) { names.add(n.group); counts.push_back(1); } else ++counts[(size_t) at]; }
     setTitle("Pattern groups"); setModel(this); setRowHeight(26); setWantsKeyboardFocus(true);
     setColour(ListBox::backgroundColourId, Colours::transparentBlack);
@@ -246,8 +237,9 @@ void GroupList::paintListBoxItem(int r, Graphics& g, int w, int h, bool selected
     if (!isPositiveAndBelow(r, names.size())) return;
     if (selected) { g.setColour(kRaised); g.fillRoundedRectangle(0.0f, 1.0f, (float) w, (float) h - 2.0f, 4.0f); }
     g.setFont(font(14)); g.setColour(selected ? kText : kText.withAlpha(0.82f)); g.drawText(names[r], 8, 0, w - 40, h, Justification::centredLeft, true);
-    g.setFont(font(12)); g.setColour(kSoft); g.drawText(String(r == 0 ? proc.favouriteCount() : counts[(size_t) r]), w - 36, 0, 28, h, Justification::centredRight, false);
-    if (r == 1) { g.setColour(kLine); g.fillRect(0, h - 1, w, 1); } // the two above are views, the rest are the groups
+    g.setFont(font(12)); g.setColour(kSoft); const int mine = proc.patternCount() - (int) namedPatterns().size();
+    g.drawText(String(r == 0 ? proc.favouriteCount() : r == 1 ? mine : r == 2 ? proc.patternCount() : counts[(size_t) r]), w - 36, 0, 28, h, Justification::centredRight, false);
+    if (r == 2) { g.setColour(kLine); g.fillRect(0, h - 1, w, 1); } // the three above are views, the rest are the groups
 }
 
 void GroupList::selectedRowsChanged(int r) { if (!following && isPositiveAndBelow(r, names.size()) && onChoose) onChoose(names[r]); }
@@ -270,8 +262,9 @@ PatternList::PatternList(MinimProcessor& p) : proc(p) {
     setColour(ListBox::backgroundColourId, Colours::transparentBlack);
     shown = proc.patternIndex();
     String g = proc.browse(); // where the list was left, or else wherever the pattern lives
-    bool known = g == kFavourites || g == kAll; for (const auto& n : namedPatterns()) known = known || g == n.group;
-    if (!known) g = namedPatterns()[(size_t) jmax(0, shown)].group;
+    bool known = g == kFavourites || g == kAll || g == MinimProcessor::kMine; for (const auto& n : namedPatterns()) known = known || g == n.group;
+    if (!known) g = proc.patternInfo(jmax(0, shown)).group;
+    version = proc.savedVersion;
     shownGroup = g; rebuild();
 }
 
@@ -280,16 +273,16 @@ void PatternList::setGroup(const String& g) { shownGroup = g; proc.setBrowse(g);
 
 void PatternList::rebuild() {
     rows.clear(); hover = -1;
-    const auto& all = namedPatterns();
-    if (!searching() && shownGroup == kFavourites) { for (int i = 0; i < (int) all.size(); ++i) if (proc.isFavourite(i)) rows.push_back({ i, all[(size_t) i].name }); }
+    const int count = proc.patternCount();
+    if (!searching() && shownGroup == kFavourites) { for (int i = 0; i < count; ++i) if (proc.isFavourite(i)) rows.push_back({ i, proc.patternInfo(i).name }); }
     else {
-        StringArray groups; for (const auto& n : all) groups.addIfNotAlreadyThere(n.group);
+        std::vector<MinimProcessor::Info> all; StringArray groups; for (int i = 0; i < count; ++i) { all.push_back(proc.patternInfo(i)); groups.addIfNotAlreadyThere(all.back().group); }
         for (const auto& grp : groups) {
             if (!searching() && shownGroup != kAll && grp != shownGroup) continue;
             const bool whole = searching() && grp.containsIgnoreCase(filter);
             bool header = !searching() && shownGroup != kAll; // one group on its own needs no heading
-            for (int i = 0; i < (int) all.size(); ++i) {
-                if (grp != all[(size_t) i].group || !(!searching() || whole || String(all[(size_t) i].name).containsIgnoreCase(filter))) continue;
+            for (int i = 0; i < count; ++i) {
+                if (grp != all[(size_t) i].group || !(!searching() || whole || all[(size_t) i].name.containsIgnoreCase(filter))) continue;
                 if (!header) { rows.push_back({ -1, grp }); header = true; }
                 rows.push_back({ i, all[(size_t) i].name });
             }
@@ -308,9 +301,10 @@ void PatternList::select() {
 // Follows a pattern chosen anywhere else, and shows nothing chosen once the grid has been edited.
 void PatternList::tick() {
     const int now = proc.patternIndex();
+    if (version != proc.savedVersion) { version = proc.savedVersion; shown = now; rebuild(); } // the folder was read again, so the indexes have moved
     if (now == shown) return;
     shown = now;
-    if (now >= 0 && rowOf(now) < 0 && !searching() && shownGroup != kAll) { setGroup(namedPatterns()[(size_t) now].group); return; } // chosen somewhere else: show where it lives
+    if (now >= 0 && rowOf(now) < 0 && !searching() && shownGroup != kAll) { setGroup(proc.patternInfo(now).group); return; } // chosen somewhere else: show where it lives
     select();
 }
 
@@ -350,10 +344,10 @@ void PatternList::paintListBoxItem(int r, Graphics& g, int w, int h, bool select
     const Row& row = rows[(size_t) r];
     if (row.index < 0) { g.setFont(font(13, true)); g.setColour(kSoft); g.drawText(row.name, 8, 0, w - 8, h, Justification::centredLeft, true); return; }
     if (selected) { g.setColour(kRaised); g.fillRoundedRectangle(0.0f, 1.0f, (float) w - 4.0f, (float) h - 2.0f, 4.0f); }
-    const auto& np = namedPatterns()[(size_t) row.index];
+    const int steps = proc.patternInfo(row.index).steps;
     g.setFont(font(14)); g.setColour(selected ? kText : kText.withAlpha(0.82f));
-    g.drawText(row.name, 8, 0, w - (np.phrase > 0 ? 70 : 42), h, Justification::centredLeft, true);
-    if (np.phrase > 0) { g.setFont(font(12)); g.setColour(kSoft); g.drawText(String(np.length), w - 62, 0, 26, h, Justification::centredRight, false); } // a fixed sequence: its length in steps
+    g.drawText(row.name, 8, 0, w - (steps > 0 ? 70 : 42), h, Justification::centredLeft, true);
+    if (steps > 0) { g.setFont(font(12)); g.setColour(kSoft); g.drawText(String(steps), w - 62, 0, 26, h, Justification::centredRight, false); } // a fixed sequence: its length in steps
     const Path star = starPath({ (float) w - 18.0f, (float) h * 0.5f }, 6.5f);
     if (proc.isFavourite(row.index)) { g.setColour(kText); g.fillPath(star); }
     else if (selected || r == hover) { g.setColour(kSoft); g.strokePath(star, PathStrokeType(1.0f)); } // an empty star only where you are, so the list stays quiet
@@ -366,8 +360,10 @@ void PatternList::selectedRowsChanged(int r) {
 void PatternList::paintOverChildren(Graphics& g) {
     g.setFont(font(14)); g.setColour(kSoft);
     if (rows.empty() && searching()) g.drawFittedText("No pattern or group has \"" + filter + "\" in its name.", 8, 6, getWidth() - 20, 44, Justification::topLeft, 2);
+    else if (rows.empty() && shownGroup == MinimProcessor::kMine) g.drawFittedText("Nothing saved yet. Make a pattern, then press Save to keep it here for every project.", 8, 6, getWidth() - 20, 64, Justification::topLeft, 3);
     else if (rows.empty()) g.drawFittedText("No favourites yet. Click the star beside a pattern, or press F on one, to keep it here.", 8, 6, getWidth() - 20, 64, Justification::topLeft, 3);
-    if (!proc.favouritesSaved) g.drawFittedText("Favourites could not be saved to " + MinimProcessor::favouritesFile().getFullPathName(), 8, getHeight() - 70, getWidth() - 20, 64, Justification::bottomLeft, 4);
+    if (shownGroup == MinimProcessor::kMine && proc.unreadable > 0 && !searching()) g.drawFittedText(String(proc.unreadable) + (proc.unreadable == 1 ? " file" : " files") + " could not be read in " + MinimProcessor::patternsFolder().getFullPathName(), 8, getHeight() - 70, getWidth() - 20, 64, Justification::bottomLeft, 4);
+    else if (!proc.favouritesSaved) g.drawFittedText("Favourites could not be saved to " + MinimProcessor::favouritesFile().getFullPathName(), 8, getHeight() - 70, getWidth() - 20, 64, Justification::bottomLeft, 4);
     focusRing(g, *this, getLocalBounds().toFloat().reduced(0.75f));
 }
 
@@ -402,26 +398,49 @@ void Keys::paint(Graphics& g) {
     }
 }
 
-// ---- the window ----
-namespace { constexpr int kMainX = 408, kMainW = 792, kFieldsY = 372, kRowPitch = 52, kColW = 146, kGroupsW = 116; int columnX(int c) { return kMainX + roundToInt((float) c * 161.5f); } }
+// ---- the clip button ----
+void ClipButton::mouseDrag(const MouseEvent& e) {
+    if (dragged || !isEnabled() || e.getDistanceFromDragStart() < 6) return;
+    dragged = true; String problem; const File f = proc.writeClip(problem);
+    if (problem.isNotEmpty()) { if (onProblem) onProblem(problem); return; }
+    if (!DragAndDropContainer::performExternalDragDropOfFiles({ f.getFullPathName() }, false, this) && onProblem) onProblem("The drag could not be started");
+}
 
-Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p)), grid(p), keys(p), proc(p) {
+// ---- the window ----
+namespace { constexpr int kMainX = 408, kMainW = 792, kGridY = 100, kFieldsY = 432, kRowPitch = 52, kColW = 146, kGroupsW = 116, kBarY = 64, kFootY = 682; int columnX(int c) { return kMainX + roundToInt((float) c * 161.5f); } }
+
+Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p.loadSaved(), p)), grid(p), editor(p), keys(p), clip(p), proc(p) {
     setLookAndFeel(&look);
-    auto combo = [&](ComboBox& c, int id, const char* label, int column, int row) {
+    // Where each setting sits beside the grid, then beside the step editor. A column of -1: not shown there, because it would do nothing.
+    auto place = [&](Component& c, const char* label, Place onGrid, Place onSteps) { c.setWantsKeyboardFocus(true); addChildComponent(c); fields.push_back({ &c, label, { onGrid, onSteps } }); };
+    auto combo = [&](ComboBox& c, int id, const char* label, Place onGrid, Place onSteps) {
         for (int i = 0; i < (int) paramDef(id).choices->size(); ++i) c.addItem((*paramDef(id).choices)[(size_t) i], i + 1);
-        c.setTitle(paramDef(id).name); c.setWantsKeyboardFocus(true); addAndMakeVisible(c);
-        comboLinks.push_back(std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(p.apvts, idOf(id), c)); fields.push_back({ &c, label, column, row });
+        c.setTitle(paramDef(id).name); place(c, label, onGrid, onSteps);
+        comboLinks.push_back(std::make_unique<AudioProcessorValueTreeState::ComboBoxAttachment>(p.apvts, idOf(id), c));
     };
-    auto slider = [&](Slider& s, int id, const char* label, int column, int row) {
-        s.setSliderStyle(Slider::LinearHorizontal); s.setTextBoxStyle(Slider::TextBoxRight, false, 58, 24);
-        s.setColour(Slider::textBoxOutlineColourId, Colours::transparentBlack); s.setColour(Slider::textBoxBackgroundColourId, Colours::transparentBlack);
-        s.setTitle(paramDef(id).name); s.setWantsKeyboardFocus(true); addAndMakeVisible(s);
+    auto dress = [&](Slider& s) { s.setSliderStyle(Slider::LinearHorizontal); s.setTextBoxStyle(Slider::TextBoxRight, false, 58, 24); s.setColour(Slider::textBoxOutlineColourId, Colours::transparentBlack); s.setColour(Slider::textBoxBackgroundColourId, Colours::transparentBlack); };
+    auto slider = [&](Slider& s, int id, const char* label, Place onGrid, Place onSteps) {
+        dress(s); s.setTitle(paramDef(id).name); place(s, label, onGrid, onSteps);
         sliderLinks.push_back(std::make_unique<AudioProcessorValueTreeState::SliderAttachment>(p.apvts, idOf(id), s));
-        s.setDoubleClickReturnValue(true, paramDef(id).def); fields.push_back({ &s, label, column, row });
+        s.setDoubleClickReturnValue(true, paramDef(id).def);
     };
-    combo(mode, pMode, "Mode", 0, 0);     slider(gate, pGate, "Gate", 1, 0);         slider(rise, pRise, "Rise", 2, 0);   combo(style, pStyle, "Style for new patterns", 3, 0); combo(channel, pChannel, "Output channel", 4, 0);
-    combo(rate, pRate, "Rate", 0, 1);     slider(swing, pSwing, "Swing", 1, 1);      combo(key, pKey, "Key", 2, 1);                                                            slider(shift, pShift, "Output octave", 4, 1);
-    slider(length, pLen, "Length", 0, 2); slider(octaves, pOct, "Octaves", 1, 2);    combo(reach, pReach, "Range", 2, 2);
+    const Place none { -1, 0 };
+    combo(mode, pMode, "Mode", { 0, 0 }, none);         slider(gate, pGate, "Gate", { 1, 0 }, { 1, 0 });      slider(rise, pRise, "Rise", { 2, 0 }, { 3, 0 });  combo(style, pStyle, "Style for new patterns", { 3, 0 }, none); combo(channel, pChannel, "Output channel", { 4, 0 }, { 4, 0 });
+    combo(rate, pRate, "Rate", { 0, 1 }, { 0, 0 });     slider(swing, pSwing, "Swing", { 1, 1 }, { 2, 0 });   combo(key, pKey, "Key", { 2, 1 }, { 2, 1 });      slider(shift, pShift, "Output octave", { 4, 1 }, { 4, 1 });
+    slider(length, pLen, "Length", { 0, 2 }, none);     slider(octaves, pOct, "Octaves", { 1, 2 }, none);     combo(reach, pReach, "Range", { 2, 2 }, { 3, 1 });
+    // These two belong to the sequence itself, not to the host's parameters.
+    dress(steps); steps.setTitle("Steps"); steps.setRange(1, kMaxPhraseSteps, 1); steps.setTextValueSuffix(" steps"); place(steps, "Length", none, { 0, 1 });
+    steps.onDragStart = [this] { stepsFrom = proc.phrase(); stepsMoved = false; };
+    steps.onDragEnd = [this] { stepsFrom = nullptr; };
+    steps.onValueChange = [this] {
+        const auto from = stepsFrom != nullptr ? stepsFrom : proc.phrase(); // a drag down and back up again loses nothing
+        if (from == nullptr || !proc.ownActive()) return;
+        Phrase ph = *from; setPhraseLength(ph, (int) steps.getValue()); tidyHolds(ph);
+        proc.setOwn(ph, stepsFrom == nullptr || !stepsMoved); stepsMoved = true;
+    };
+    for (const char* n : { "Semitones", "Chord notes", "Major scale", "Minor scale", "Harmonic minor" }) moveBy.addItem(n, moveBy.getNumItems() + 1);
+    moveBy.setTitle("Move counts in"); place(moveBy, "Move counts in", none, { 1, 1 });
+    moveBy.onChange = [this] { if (const auto now = proc.phrase(); now && proc.ownActive() && (int) now->scale != moveBy.getSelectedId() - 1) { Phrase ph = *now; ph.scale = (StepScale) (moveBy.getSelectedId() - 1); proc.setOwn(ph, true); } };
 
     for (auto* b : { &on, &latch }) { b->setWantsKeyboardFocus(true); addAndMakeVisible(b); }
     on.setTitle("On"); latch.setTitle("Latch");
@@ -429,10 +448,20 @@ Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p)), 
     buttonLinks.push_back(std::make_unique<AudioProcessorValueTreeState::ButtonAttachment>(p.apvts, idOf(pLatch), latch));
 
     previous.setTitle("Previous pattern in the list"); next.setTitle("Next pattern in the list"); favourite.setTitle("Favourite"); info.setTitle("About this app"); fresh.setTitle("New pattern"); panic.setTitle("All notes off");
+    edit.setTitle("Edit steps"); save.setTitle("Save"); remove.setTitle("Delete saved pattern"); undo.setTitle("Undo"); clear.setTitle("Clear every step"); clip.setTitle("Drag this pattern to a track as MIDI"); keep.setTitle("Save under this name"); cancel.setTitle("Cancel saving"); nameBox.setTitle("Pattern name");
     previous.onClick = [this] { list.step(-1); timerCallback(); }; next.onClick = [this] { list.step(1); timerCallback(); };
     favourite.onClick = [this] { list.toggleFavourite(proc.patternIndex()); timerCallback(); };
     info.onClick = [this] { showAbout(); }; fresh.onClick = [this] { proc.newPattern(); timerCallback(); }; panic.onClick = [this] { proc.allNotesOff(); };
-    for (auto* b : { &previous, &next, &favourite, &info, &fresh, &panic }) { b->setWantsKeyboardFocus(true); addAndMakeVisible(b); }
+    edit.onClick = [this] { proc.editSteps(); timerCallback(); if (editor.isShowing()) editor.grabKeyboardFocus(); };
+    undo.onClick = [this] { proc.undo(); timerCallback(); };
+    clear.onClick = [this] { if (const auto now = proc.phrase(); now && proc.ownActive()) { Phrase ph = *now; for (auto& s : ph.steps) s = PhraseStep(); proc.setOwn(ph, true); } timerCallback(); };
+    save.onClick = [this] { setNaming(true); }; cancel.onClick = [this] { setNaming(false); }; keep.onClick = [this] { finishSave(); };
+    remove.onClick = [this] { const String name = proc.patternName(); say(proc.deletePattern(proc.patternIndex()) ? "Moved " + name + " to the " + (SystemStats::getOperatingSystemType() & SystemStats::Windows ? "Recycle Bin" : "Trash") + ". It is still playing here." : name + " could not be deleted"); timerCallback(); };
+    clip.onClick = [this] { if (!clip.dragged) say("Drag this button onto a track to drop the pattern there as a MIDI clip"); }; clip.onProblem = [this](const String& t) { say(t); };
+    for (Button* b : std::initializer_list<Button*> { &previous, &next, &favourite, &info, &fresh, &panic, &edit, &save, &remove, &undo, &clear, &clip }) { b->setWantsKeyboardFocus(true); addAndMakeVisible(b); }
+    for (Button* b : std::initializer_list<Button*> { &keep, &cancel }) { b->setWantsKeyboardFocus(true); addChildComponent(b); }
+    nameBox.setFont(font(14)); nameBox.setIndents(9, 5); nameBox.setWantsKeyboardFocus(true); nameBox.setEscapeAndReturnKeysConsumed(true); nameBox.setInputRestrictions(40); addChildComponent(nameBox);
+    nameBox.onReturnKey = [this] { finishSave(); }; nameBox.onEscapeKey = [this] { setNaming(false); }; nameBox.onTextChange = [this] { repaint(kMainX, 53, kMainW, 46); };
 
     search.setTitle("Search patterns"); search.setTextToShowWhenEmpty("Search patterns", kSoft); search.setFont(font(14)); search.setIndents(9, 6);
     search.setWantsKeyboardFocus(true); search.setEscapeAndReturnKeysConsumed(true);
@@ -440,22 +469,47 @@ Content::Content(MinimProcessor& p) : groups(p), list((p.loadFavourites(), p)), 
     list.onView = [this] { groups.show(list.group(), list.searching()); };
     groups.onChoose = [this](const String& g) { if (list.searching()) { search.setText({}, false); list.setFilter({}); } list.setGroup(g); };
     groups.show(list.group(), false);
-    addAndMakeVisible(search); addAndMakeVisible(groups); addAndMakeVisible(list); addAndMakeVisible(grid); addAndMakeVisible(keys);
+    addAndMakeVisible(search); addAndMakeVisible(groups); addAndMakeVisible(list); addAndMakeVisible(grid); addChildComponent(editor); addAndMakeVisible(keys);
 
     setSize(kWidth, kHeight); timerCallback(); startTimerHz(30);
 }
 
+void Content::say(const String& text) { notice = text; noticeLeft = 30 * 6; repaint(kMainX - 8, kFootY - 4, kWidth - kMainX + 8, 28); }
+
+void Content::setNaming(bool now) {
+    naming = now;
+    for (Component* c : std::initializer_list<Component*> { &edit, &save, &remove, &undo, &clear }) c->setVisible(!now);
+    for (Component* c : std::initializer_list<Component*> { &nameBox, &keep, &cancel }) c->setVisible(now);
+    if (now) { nameBox.setText(proc.suggestedName(), false); nameBox.selectAll(); if (isShowing()) nameBox.grabKeyboardFocus(); } else if (save.isShowing()) save.grabKeyboardFocus();
+    repaint(kMainX, 53, kMainW, 46);
+}
+
+void Content::finishSave() {
+    if (const auto problem = proc.savePattern(nameBox.getText()); problem.isNotEmpty()) { say(problem); return; }
+    setNaming(false); say("Saved. It is under My patterns in every project.");
+    if (list.searching()) { search.setText({}, false); list.setFilter({}); }
+    list.setGroup(MinimProcessor::kMine); timerCallback();
+}
+
 // One timer. Each part repaints only when what it shows has changed.
 void Content::timerCallback() {
-    list.tick(); grid.tick(); keys.tick();
-    const String name = proc.patternName(); const bool fixed = proc.phrase() != nullptr; const int modeNow = (int) proc.value(pMode);
-    const bool kept = proc.isFavourite(proc.patternIndex());
-    if (name == shownName && fixed == shownFixed && modeNow == shownMode && kept == shownFavourite) return;
-    shownName = name; shownFixed = fixed; shownMode = modeNow; shownFavourite = kept;
-    favourite.setToggleState(kept, dontSendNotification); favourite.setEnabled(proc.patternIndex() >= 0); // your own grid has no name to keep it under
-    // A fixed sequence carries its own notes and length. Octaves belongs to the walking modes.
+    const auto ph = proc.phrase(); const bool own = ph != nullptr && proc.ownActive();
+    if (own != shownOwn) { shownOwn = own; grid.setVisible(!own); editor.setVisible(own); resized(); repaint(); }
+    list.tick(); if (own) editor.tick(); else grid.tick(); keys.tick();
+    if (own) {
+        if (stepsFrom == nullptr) steps.setValue((double) ph->steps.size(), dontSendNotification);
+        moveBy.setSelectedId((int) ph->scale + 1, dontSendNotification);
+    }
+    const String foot = noticeLeft > 0 && --noticeLeft > 0 ? notice : own ? editor.status() : String("Minim makes no sound itself: it sends MIDI. In Live, set another track's MIDI From to this track.");
+    if (foot != shownFoot) { shownFoot = foot; repaint(kMainX - 8, kFootY - 4, kWidth - kMainX + 8, 28); }
+    const int index = proc.patternIndex(); const bool kept = proc.isFavourite(index), fixed = ph != nullptr; const int modeNow = (int) proc.value(pMode); const String name = proc.patternName();
+    edit.setEnabled(!own); clear.setEnabled(own && !phraseEmpty(*ph)); undo.setEnabled(proc.canUndo()); remove.setEnabled(proc.isMine(index)); clip.setEnabled(!own || !phraseEmpty(*ph));
+    if (name == shownName && index == shownIndex && fixed == shownFixed && modeNow == shownMode && kept == shownFavourite) return;
+    shownName = name; shownIndex = index; shownFixed = fixed; shownMode = modeNow; shownFavourite = kept;
+    favourite.setToggleState(kept, dontSendNotification); favourite.setEnabled(index >= 0); // a pattern has to have a name to be kept under
+    // A sequence carries its own notes and length. Octaves belongs to the walking modes.
     mode.setEnabled(!fixed); length.setEnabled(!fixed); octaves.setEnabled(!fixed && modeNow < amChord);
-    repaint(0, 0, kWidth, 52); repaint(kMainX - 8, 360, kWidth - kMainX + 8, 180);
+    repaint(0, 0, kWidth, 52); repaint(kMainX - 8, kFieldsY - 12, kWidth - kMainX + 8, 180);
 }
 
 void Content::showAbout() {
@@ -468,27 +522,37 @@ void Content::paint(Graphics& g) {
     g.fillAll(kGround);
     g.setColour(kText); g.setFont(font(22, true)); g.drawText("Minim", 16, 12, 80, 28, Justification::centredLeft);
     g.setColour(kSoft); g.setFont(font(13)); g.drawText("by Fintonlabs", 86, 17, 120, 20, Justification::centredLeft);
-    const int index = proc.patternIndex();
-    g.setColour(kText); g.setFont(font(17, true)); g.drawText(shownName, kMainX + 112, 12, 300, 28, Justification::centredLeft);
+    const int index = shownIndex;
+    const String kind = proc.isMine(index) ? String("your pattern") : index >= 0 ? proc.patternInfo(index).group : proc.chosen().isNotEmpty() ? String("changed, not saved") : shownOwn ? String("your own steps, not saved") : String("your own grid, not saved");
+    g.setColour(kText); g.setFont(font(17, true)); g.drawText(shownName, kMainX + 112, 12, 330, 28, Justification::centredLeft);
     const float nameW = GlyphArrangement::getStringWidth(font(17, true), shownName);
-    g.setColour(kSoft); g.setFont(font(14)); g.drawText(index >= 0 ? String(namedPatterns()[(size_t) index].group) : String("your own grid"), kMainX + 112 + roundToInt(nameW) + 12, 13, 240, 28, Justification::centredLeft);
+    g.setColour(kSoft); g.setFont(font(14)); g.drawText(kind, kMainX + 112 + jmin(330, roundToInt(nameW)) + 12, 13, 170, 28, Justification::centredLeft);
     g.setColour(kLine); g.fillRect(0, 52, kWidth, 1); g.fillRect(kMainX - 20, 53, 1, kHeight - 53); g.fillRect(12 + kGroupsW + 6, 102, 1, kHeight - 114);
     g.setFont(font(13));
-    for (const auto& f : fields) { g.setColour(kSoft.withAlpha(f.control->isEnabled() ? 1.0f : 0.45f)); g.drawText(f.label, columnX(f.column), kFieldsY + f.row * kRowPitch, kColW + 12, 16, Justification::centredLeft, false); }
-    g.setColour(kSoft); g.drawText("Minim makes no sound itself: it sends MIDI. In Live, set another track's MIDI From to this track.", kMainX, 622, kMainW, 18, Justification::centredLeft, false);
-    g.setColour(kHold); g.fillRect(kMainX + kMainW - 196, 627, 10, 10); g.setColour(kPlay); g.fillRect(kMainX + kMainW - 96, 627, 10, 10);
-    g.setColour(kSoft); g.drawText("keys held", kMainX + kMainW - 180, 622, 70, 18, Justification::centredLeft, false); g.drawText("notes sent", kMainX + kMainW - 80, 622, 80, 18, Justification::centredLeft, false);
+    for (const auto& f : fields) if (const Place at = f.at[shownOwn]; at.column >= 0) { g.setColour(kSoft.withAlpha(f.control->isEnabled() ? 1.0f : 0.45f)); g.drawText(f.label, columnX(at.column), fieldsY() + at.row * kRowPitch, kColW + 12, 16, Justification::centredLeft, false); }
+    if (naming) {
+        const String problem = proc.nameProblem(nameBox.getText());
+        g.setColour(kSoft); g.drawText(problem.isNotEmpty() ? problem : proc.findMine(MinimProcessor::cleanName(nameBox.getText())) >= 0 ? String("Replaces the one you saved") : String(), kMainX + 358, kBarY, 208, 28, Justification::centredLeft, true);
+    }
+    g.setColour(noticeLeft > 0 ? kText : kSoft); g.drawText(shownFoot, kMainX, kFootY, kMainW - 206, 18, Justification::centredLeft, true);
+    g.setColour(kHold); g.fillRect(kMainX + kMainW - 196, kFootY + 5, 10, 10); g.setColour(kPlay); g.fillRect(kMainX + kMainW - 96, kFootY + 5, 10, 10);
+    g.setColour(kSoft); g.drawText("keys held", kMainX + kMainW - 180, kFootY, 70, 18, Justification::centredLeft, false); g.drawText("notes sent", kMainX + kMainW - 80, kFootY, 80, 18, Justification::centredLeft, false);
 }
+
+int Content::fieldsY() const { return kFieldsY + (shownOwn ? kRowPitch : 0); } // the step editor needs more height and has a row fewer below it
 
 void Content::resized() {
     previous.setBounds(kMainX, 12, 30, 28); next.setBounds(kMainX + 36, 12, 30, 28); favourite.setBounds(kMainX + 72, 12, 30, 28);
     info.setBounds(kWidth - 46, 12, 30, 28); on.setBounds(kWidth - 196, 12, 56, 28); latch.setBounds(kWidth - 132, 12, 74, 28);
     search.setBounds(12, 64, kMainX - 44, 30); groups.setBounds(12, 102, kGroupsW, kHeight - 114);
     list.setBounds(12 + kGroupsW + 14, 102, kMainX - 20 - (12 + kGroupsW + 14), kHeight - 114);
-    grid.setBounds(kMainX, 66, kMainW, 290);
-    for (const auto& f : fields) f.control->setBounds(columnX(f.column), kFieldsY + f.row * kRowPitch + 18, kColW, 28);
-    fresh.setBounds(columnX(3), kFieldsY + kRowPitch + 18, kColW, 28); panic.setBounds(columnX(4), kFieldsY + 2 * kRowPitch + 18, kColW, 28);
-    keys.setBounds(kMainX, 544, kMainW, 70);
+    grid.setBounds(kMainX, kGridY, kMainW, kFieldsY - 14 - kGridY); editor.setBounds(kMainX, kGridY, kMainW, kFieldsY + kRowPitch - 12 - kGridY);
+    for (const auto& f : fields) { const Place at = f.at[shownOwn]; f.control->setVisible(at.column >= 0); if (at.column >= 0) f.control->setBounds(columnX(at.column), fieldsY() + at.row * kRowPitch + 18, kColW, 28); }
+    fresh.setVisible(!shownOwn); fresh.setBounds(columnX(3), kFieldsY + kRowPitch + 18, kColW, 28);
+    int x = kMainX; for (auto [button, w] : std::initializer_list<std::pair<Component*, int>> { { &edit, 92 }, { &save, 64 }, { &remove, 70 }, { &undo, 64 }, { &clear, 64 } }) { button->setBounds(x, kBarY, w, 28); x += w + 6; }
+    nameBox.setBounds(kMainX, kBarY, 212, 28); keep.setBounds(kMainX + 218, kBarY, 62, 28); cancel.setBounds(kMainX + 286, kBarY, 66, 28);
+    panic.setBounds(kMainX + kMainW - 108, kBarY, 108, 28); clip.setBounds(kMainX + kMainW - 220, kBarY, 106, 28);
+    keys.setBounds(kMainX, 604, kMainW, 70);
 }
 
 MinimEditor::MinimEditor(MinimProcessor& p) : AudioProcessorEditor(p), content(p), proc(p) {

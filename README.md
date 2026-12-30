@@ -11,6 +11,9 @@ The player and the first 223 patterns come from [Tenet](https://github.com/justy
 | Patterns | 366 factory patterns in 13 groups: 123 sixteen-step grids you can edit and 243 fixed sequences of up to 64 steps with octaves, stacked keys, slides, scale steps and a velocity per step |
 | Grid | 16 steps and 8 rungs. Rung 1 is the lowest held key, rung 2 the next, and past the top of the chord the rungs carry on an octave up, so one grid follows any chord. Accent and tie per step |
 | Modes | Pattern, Up, Down, Up-down, Played, Random, Chord |
+| Step editor | Your own sequences of up to 64 steps: any of four keys in each of six octaves, stacked as you like, with loudness, hold, slide, whole chord and move for each step. Edit steps copies whatever is playing, a grid or a built-in sequence, so you can start from one you like |
+| My patterns | Save keeps a pattern under a name, in every project. Each is a small text file you can share |
+| Drag MIDI | Drag the button onto a track to drop the pattern there as a clip, for the chord you hold |
 | New pattern | Writes a fresh grid in one of twelve styles: Rolling, Anthem, Pluck, Offbeat, Gated, Random, Triplet, Psy bass, Stabs, Call, Climb, Euclid |
 | Timing | Every note on its own sample. Rate from 1/4 to 1/32 with triplets, gate, swing, and Rise, which lifts the figure a chord tone each bar |
 | Key and Range | Fixed sequences follow the chord you hold, or a key you name. Range keeps high rungs within reach of the hand |
@@ -32,7 +35,19 @@ Get the latest from [Releases](https://github.com/justynroberts/minim/releases/l
 4. Click the star beside a pattern you like, or press F on it. It is then under Favourites in every project.
 5. Type in the search box to look through every group at once.
 6. Click in the grid to write your own pattern, or press New pattern for a fresh one in the chosen style.
+   Press Edit steps for longer patterns with stacked notes. Undo goes back, even after choosing another pattern.
 7. Latch keeps the chord going after you let go. All notes off stops everything.
+
+## Making your own
+
+![The step editor](docs/minim-steps.png)
+
+- **Rows** are the keys you hold, numbered from the lowest, once for each octave. The names show the note each row sends now. A faint name is a row that Range brings down: set Range to No limit to let it through.
+- **Click** to add or remove a note, **drag across** to draw several. The arrows beside the rows, or the mouse wheel, show higher and lower octaves.
+- **Loudness** is a bar you drag. **Hold** makes the note before it longer. **Slide** joins a note to the one before, which glides on a legato sound. **Chord** plays every key you hold. **Move** shifts a step: drag up or down, and double-click for none. Move counts in semitones, chord notes or a scale.
+- **Length** repeats what is there when you make it longer, so nothing changes until you edit it.
+- **Keyboard:** arrows move, Return adds or removes a note, Delete clears a step, H holds, S slides, C is the chord, + and - set the loudness, [ and ] move, and Cmd-Z or Ctrl-Z undoes.
+- **Save** keeps it under My patterns, and **Delete** moves the file to the Trash. The files are in `Fintonlabs/Minim/Patterns` in your application data folder (`~/Library/Application Support` on a Mac, `%APPDATA%` on Windows). A project keeps its own copy of the steps, so it still plays without the file.
 
 ## Drums and guitar
 
@@ -68,11 +83,12 @@ clang++ -std=c++17 -O2 -Icore tests/engine_tests.cpp -o /tmp/minim_et && /tmp/mi
 
 `tools/compare_tenet.cpp` plays every pattern in Tenet's own engine and in Minim and compares them note for note. It needs a Tenet checkout and takes about three minutes.
 
-## Known limits in 0.3
+## Known limits in 0.4
 
 - It passes its own tests, pluginval (macOS on Apple silicon and Intel, and Windows) and `auval`, but has had little playing in a real DAW so far.
 - Rise assumes 4/4.
-- No user pattern files: your grid is saved with the project.
+- Notes stacked on one step share its loudness, length and move.
+- The step editor, saving and Drag MIDI are new and have not been used in a real DAW yet.
 
 ## Licences
 

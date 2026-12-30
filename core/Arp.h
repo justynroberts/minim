@@ -29,7 +29,7 @@ public:
     std::atomic<uint64_t> dispOut[2] = {};   // the notes sounding now, one bit each
     std::atomic<uint64_t> dispChord{0};      // the held keys in the order they were pressed: a count in the low 4 bits, then 7 bits a key, up to 8
 
-    Player() { for (int i = 0; i < kNumParams; ++i) params[i] = paramDef(i).def; }
+    Player() { for (int i = 0; i < kNumParams; ++i) params[i] = paramDef(i).def; own.steps.reserve(kMaxPhraseSteps); }
 
     // Can be called again with another rate. Nothing is sent: the host has already stopped every note.
     void prepare(double sampleRate) { rate = sampleRate > 1000 ? sampleRate : 48000; reset(); }
@@ -113,12 +113,19 @@ public:
         show();
     }
 
+    // The player's own sequence. Never allocates: the steps were given their room when the Player was made.
+    void setOwn(const Phrase& p) {
+        own.order = p.order; own.scale = p.scale; own.root = p.root; own.humanise = p.humanise;
+        own.steps.assign(p.steps.begin(), p.steps.begin() + std::min<std::ptrdiff_t>((std::ptrdiff_t) p.steps.size(), kMaxPhraseSteps));
+    }
+
     double position() const { return pos; }
     int soundingCount() const { return noteCount; }
     int heldKeys() const { return heldCount; }
 
     const Phrase* currentPhrase() const {
         const int i = (int) params[pPhrase];
+        if (i == kOwnPhrase) return own.steps.empty() ? nullptr : &own;
         return i >= 1 && i <= (int) phraseList.size() && !phraseList[(size_t) (i - 1)].steps.empty() ? &phraseList[(size_t) (i - 1)] : nullptr;
     }
 
@@ -128,6 +135,7 @@ private:
     struct Held { int note; float velocity; };
     struct Sounding { int note, channel; };
 
+    Phrase own = blankPhrase();
     Held held[kHeld] = {};
     Sounding notes[kHeld] = {}, old[kHeld] = {};
     int heldCount = 0, keysDown = 0, noteCount = 0, oldCount = 0, seq = 0, lastRung = 1, lastPhraseStep = 0, lastChannel = 1;

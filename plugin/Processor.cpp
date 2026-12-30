@@ -38,7 +38,7 @@ MinimProcessor::MinimProcessor()
     for (int i = 0; i < kNumParams; ++i) { raw.push_back(apvts.getRawParameterValue(paramDef(i).id)); ranged.push_back(apvts.getParameter(paramDef(i).id)); }
     made.ensureSize(8192);
     program = juce::jmax(0, patternIndex());
-    loadFavourites();
+    loadFavourites(); loadSaved();
 }
 
 juce::File& MinimProcessor::favouritesFile() {
@@ -57,12 +57,16 @@ void MinimProcessor::loadFavourites() {
 }
 
 void MinimProcessor::toggleFavourite(int index) {
-    if (!juce::isPositiveAndBelow(index, (int) namedPatterns().size())) return;
+    if (!juce::isPositiveAndBelow(index, patternCount())) return;
     loadFavourites(); // another copy of Minim may have changed the file since
-    const juce::String name = namedPatterns()[(size_t) index].name;
+    const juce::String name = patternInfo(index).name;
     if (favourites.contains(name)) favourites.removeString(name); else favourites.add(name);
+    writeFavourites();
+}
+
+bool MinimProcessor::writeFavourites() {
     const auto f = favouritesFile();
-    favouritesSaved = f.create().wasOk() && f.replaceWithText(favourites.joinIntoString("\n"));
+    return favouritesSaved = f.create().wasOk() && f.replaceWithText(favourites.joinIntoString("\n"));
 }
 
 bool MinimProcessor::isBusesLayoutSupported(const BusesLayout& l) const {
@@ -82,6 +86,7 @@ void MinimProcessor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBu
     buffer.clear(); // Minim makes no sound
     const int total = buffer.getNumSamples();
     for (int i = 0; i < kNumParams; ++i) player.params[i] = raw[(size_t) i]->load(std::memory_order_relaxed);
+    { const juce::SpinLock::ScopedTryLockType l(audioLock); if (l.isLocked() && ownChanged) { player.setOwn(forAudio); ownChanged = false; } } // busy: next block will do
 
     double bpm = 120, ppq = 0; bool playing = false;
     if (auto* head = getPlayHead())
@@ -130,17 +135,28 @@ void MinimProcessor::setCurrentProgram(int i) {
 }
 
 void MinimProcessor::loadPattern(int index) {
-    const auto& all = namedPatterns();
-    if (!juce::isPositiveAndBelow(index, (int) all.size())) return;
-    float v[kNumParams]; applyNamedPattern(all[(size_t) index], v);
-    for (int i = 0; i < kNumParams; ++i) if (all[(size_t) index].sets(i)) setValue(i, v[i]);
-    program = index;
+    if (!juce::isPositiveAndBelow(index, patternCount())) return;
+    remember(true); origin = patternInfo(index).name;
+    if (isMine(index)) {
+        const Saved p = saved[(size_t) index - namedPatterns().size()];
+        if (p.sequence) replaceOwn(std::make_shared<Phrase>(p.phrase));
+        for (int i = 0; i < kNumParams; ++i) if (storesParam(i, p.sequence)) setValue(i, p.v[(size_t) i]);
+        choose(p.name); updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+        return; // the host's programs are the factory patterns only
+    }
+    const auto& np = namedPatterns()[(size_t) index];
+    float v[kNumParams]; applyNamedPattern(np, v);
+    for (int i = 0; i < kNumParams; ++i) if (np.sets(i)) setValue(i, v[i]);
+    choose({}); program = index;
     updateHostDisplay(ChangeDetails().withProgramChanged(true));
 }
 
 int MinimProcessor::patternIndex() const {
-    float v[kNumParams]; for (int i = 0; i < kNumParams; ++i) v[i] = raw[(size_t) i]->load();
-    return matchPattern(v);
+    const auto v = values(); const int factory = (int) namedPatterns().size(), mine = findMine(chosen());
+    if (mine >= 0 && matches(saved[(size_t) (mine - factory)], v.data())) return mine; // the one that was picked, even if another is the same
+    const int i = matchPattern(v.data()); if (i >= 0) return i;
+    for (size_t k = 0; k < saved.size(); ++k) if (matches(saved[k], v.data())) return factory + (int) k;
+    return -1;
 }
 
 void MinimProcessor::stepPattern(int delta) {
@@ -150,6 +166,7 @@ void MinimProcessor::stepPattern(int delta) {
 
 void MinimProcessor::newPattern() {
     const int style = (int) value(pStyle);
+    remember(true); choose({}); origin = {};
     Step steps[kSteps];
     generatePattern(style, ++seed, steps);
     for (int t = 0; t < kSteps; ++t) {
@@ -166,6 +183,7 @@ void MinimProcessor::getStateInformation(juce::MemoryBlock& data) {
     auto state = apvts.copyState();
     state.setProperty("version", 1, nullptr); state.setProperty("program", program.load(), nullptr);
     state.setProperty("editorWidth", editorWidth.load(), nullptr); state.setProperty("seed", (int) seed, nullptr);
+    { const juce::ScopedLock l(ownLock); state.setProperty("own", juce::String(writePhrase(*own)), nullptr); state.setProperty("chosen", chosenName, nullptr); }
     if (auto xml = state.createXml()) copyXmlToBinary(*xml, data);
 }
 
@@ -176,7 +194,167 @@ void MinimProcessor::setStateInformation(const void* data, int size) {
     program = juce::jlimit(0, getNumPrograms() - 1, (int) state.getProperty("program", 0));
     editorWidth = juce::jlimit(kMinWidth, kMaxWidth, (int) state.getProperty("editorWidth", 1220));
     seed = (uint32_t) (int) state.getProperty("seed", 0);
+    auto ph = std::make_shared<Phrase>(blankPhrase()); // a session from before 0.4, or a damaged one, has no sequence of its own
+    readPhrase(state.getProperty("own", "").toString().toStdString(), *ph);
+    replaceOwn(ph); choose(state.getProperty("chosen", "").toString());
     apvts.replaceState(state);
+}
+
+// ---- the player's own sequence ----
+std::shared_ptr<const Phrase> MinimProcessor::phrase() const {
+    const auto& all = phrases(); const int i = (int) value(pPhrase);
+    if (i == kOwnPhrase) { const juce::ScopedLock l(ownLock); return own->steps.empty() ? nullptr : own; }
+    if (i < 1 || i > (int) all.size() || all[(size_t) (i - 1)].steps.empty()) return nullptr;
+    return { std::shared_ptr<const Phrase>(), &all[(size_t) (i - 1)] }; // the factory list outlives everything: nothing to count
+}
+
+void MinimProcessor::replaceOwn(std::shared_ptr<const Phrase> ph) {
+    { const juce::ScopedLock l(ownLock); own = ph; }
+    const juce::SpinLock::ScopedLockType l(audioLock); forAudio = *ph; ownChanged = true;
+}
+
+void MinimProcessor::remember(bool everything, bool range) {
+    if (history.size() >= 200) history.erase(history.begin());
+    const juce::ScopedLock l(ownLock); history.push_back({ everything, range, values(), own, chosenName, origin });
+}
+
+void MinimProcessor::undo() {
+    if (history.empty()) return;
+    const Before b = history.back(); history.pop_back();
+    replaceOwn(b.own); choose(b.chosen); origin = b.origin;
+    for (int i = 0; i < kNumParams; ++i) if (i == pPhrase || (b.everything && storesParam(i, false)) || (b.range && i == pReach)) setValue(i, b.v[(size_t) i]);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void MinimProcessor::editSteps() {
+    if (ownActive()) return;
+    const auto v = values(); const auto now = phrase(); const int index = patternIndex();
+    int keys = (int) (player.dispChord.load(std::memory_order_relaxed) & 15u); if (keys == 0) keys = 3; // the chord the window draws when none is held
+    remember(true, true);
+    if (index >= 0) origin = patternInfo(index).name;
+    replaceOwn(std::make_shared<Phrase>(now ? *now : phraseFromGrid(v.data(), keys)));
+    // Octaves lifts the Range for a walk but means nothing to a sequence, so Range has to allow them itself.
+    const int oct = (int) v[pOct], span = reachSemitones((int) v[pReach]);
+    if (!now && (int) v[pMode] < amChord && oct > 1 && span > 0 && span < 12 * oct) setValue(pReach, oct == 2 ? 3.0f : oct == 3 ? 4.0f : 0.0f);
+    choose({}); setValue(pPhrase, (float) kOwnPhrase);
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+}
+
+void MinimProcessor::setOwn(const Phrase& ph, bool newGesture) {
+    if (newGesture) remember(false);
+    replaceOwn(std::make_shared<Phrase>(ph));
+    if (newGesture) updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true)); // so the project knows it has something to save
+}
+
+// ---- saved patterns ----
+const juce::String MinimProcessor::kMine { "My patterns" };
+bool MinimProcessor::useTrash = true;
+
+MinimProcessor::Info MinimProcessor::patternInfo(int index) const {
+    const auto& all = namedPatterns();
+    if (index < 0 || index >= patternCount()) return { {}, {}, 0 };
+    if (!isMine(index)) { const auto& p = all[(size_t) index]; return { p.name, p.group, p.phrase > 0 ? p.length : 0 }; }
+    const auto& p = saved[(size_t) index - all.size()]; return { p.name, kMine, p.sequence ? (int) p.phrase.steps.size() : 0 };
+}
+
+int MinimProcessor::findMine(const juce::String& name) const {
+    if (name.isNotEmpty()) for (size_t i = 0; i < saved.size(); ++i) if (saved[i].name.equalsIgnoreCase(name)) return (int) (namedPatterns().size() + i);
+    return -1;
+}
+
+bool MinimProcessor::matches(const Saved& p, const float* v) const {
+    if ((int) v[pPhrase] != (p.sequence ? kOwnPhrase : 0)) return false;
+    for (int i = 0; i < kNumParams; ++i) if (storesParam(i, p.sequence) && std::abs(p.v[(size_t) i] - v[i]) > 0.002f) return false;
+    if (!p.sequence) return true;
+    const juce::ScopedLock l(ownLock); return samePhrase(*own, p.phrase);
+}
+
+// The first line says what it is, then name=, steps= for a sequence, and the settings by parameter ID.
+bool MinimProcessor::readSaved(const juce::File& f, Saved& out) {
+    if (f.getSize() > 65536) return false;
+    juce::StringArray lines; lines.addLines(f.loadFileAsString());
+    if (lines.isEmpty() || lines[0].trim() != "Minim pattern 1") return false;
+    out = {}; out.file = f;
+    for (int i = 0; i < kNumParams; ++i) out.v[(size_t) i] = paramDef(i).def;
+    for (int i = 1; i < lines.size(); ++i) {
+        const auto key = lines[i].upToFirstOccurrenceOf("=", false, false).trim(), text = lines[i].fromFirstOccurrenceOf("=", false, false).trim();
+        if (key == "name") out.name = cleanName(text);
+        else if (key == "steps") { if (!readPhrase(text.toStdString(), out.phrase)) return false; out.sequence = true; }
+        else if (const int id = findParam(key.toStdString()); id >= 0) { const auto& d = paramDef(id); const float x = text.getFloatValue(); if (!std::isfinite(x)) return false; out.v[(size_t) id] = d.kind == Kind::Float ? juce::jlimit(d.min, d.max, x) : std::round(juce::jlimit(d.min, d.max, x)); }
+    }
+    out.v[pPhrase] = out.sequence ? (float) kOwnPhrase : 0.0f;
+    return out.name.isNotEmpty();
+}
+
+void MinimProcessor::loadSaved() {
+    std::vector<Saved> found; int bad = 0;
+    auto files = patternsFolder().findChildFiles(juce::File::findFiles, false, "*.minim"); files.sort();
+    for (const auto& f : files) {
+        Saved p; if (!readSaved(f, p)) { ++bad; continue; }
+        while (findPattern(p.name.toStdString()) >= 0 || std::any_of(found.begin(), found.end(), [&](const Saved& o) { return o.name.equalsIgnoreCase(p.name); })) p.name << " copy"; // a file copied by hand
+        found.push_back(std::move(p));
+    }
+    std::sort(found.begin(), found.end(), [](const Saved& a, const Saved& b) { return a.name.compareNatural(b.name) < 0; });
+    saved = std::move(found); unreadable = bad; ++savedVersion;
+}
+
+juce::String MinimProcessor::cleanName(const juce::String& name) {
+    return juce::File::createLegalFileName(name.removeCharacters("\r\n\t=")).trimCharactersAtStart(". ").trim().substring(0, 40).trimCharactersAtEnd(". ");
+}
+
+juce::String MinimProcessor::suggestedName() const {
+    if (const auto c = chosen(); c.isNotEmpty()) return c;
+    const juce::String base = origin.isEmpty() ? juce::String("My pattern") : origin;
+    if (nameProblem(base).isEmpty() && findMine(base) < 0) return base;
+    for (int n = 2;; ++n) { const auto name = cleanName(base.substring(0, 36)) + " " + juce::String(n); if (nameProblem(name).isEmpty() && findMine(name) < 0) return name; }
+}
+
+juce::String MinimProcessor::nameProblem(const juce::String& name) const {
+    const auto n = cleanName(name);
+    if (n.isEmpty()) return "Type a name for it";
+    for (const auto& p : namedPatterns()) if (n.equalsIgnoreCase(p.name)) return "A built-in pattern has that name";
+    return {};
+}
+
+juce::String MinimProcessor::savePattern(const juce::String& wanted) {
+    if (const auto problem = nameProblem(wanted); problem.isNotEmpty()) return problem;
+    loadSaved(); // another copy of Minim may have saved one since
+    const auto name = cleanName(wanted); const auto v = values(); const auto playing = phrase(); const bool sequence = playing != nullptr; const int old = findMine(name);
+    juce::StringArray lines { "Minim pattern 1", "name=" + name };
+    if (sequence) lines.add("steps=" + juce::String(writePhrase(*playing)));
+    for (int i = 0; i < kNumParams; ++i) if (i != pPhrase && storesParam(i, sequence)) lines.add(juce::String(paramDef(i).id) + "=" + juce::String(v[(size_t) i]));
+    const auto f = old >= 0 ? saved[(size_t) old - namedPatterns().size()].file : patternsFolder().getNonexistentChildFile(name, ".minim", false);
+    if (!f.getParentDirectory().createDirectory().wasOk() || !f.replaceWithText(lines.joinIntoString("\n") + "\n")) return "It could not be saved to " + patternsFolder().getFullPathName();
+    if (sequence && !ownActive()) { remember(true); replaceOwn(std::make_shared<Phrase>(*playing)); setValue(pPhrase, (float) kOwnPhrase); } // a factory sequence saved under a new name is now the player's
+    loadSaved(); choose(name); origin = name;
+    updateHostDisplay(ChangeDetails().withNonParameterStateChanged(true));
+    return {};
+}
+
+bool MinimProcessor::deletePattern(int index) {
+    if (!isMine(index)) return false;
+    const Saved p = saved[(size_t) index - namedPatterns().size()];
+    if (p.file.existsAsFile() && !(useTrash ? p.file.moveToTrash() : p.file.deleteFile())) return false;
+    loadFavourites(); if (favourites.contains(p.name)) { favourites.removeString(p.name); writeFavourites(); }
+    if (chosen().equalsIgnoreCase(p.name)) choose({}); // it plays on, and can be saved again
+    loadSaved(); return true;
+}
+
+juce::File MinimProcessor::writeClip(juce::String& problem) {
+    const auto v = values(); const auto ph = phrase();
+    const uint64_t chord = player.dispChord.load(std::memory_order_relaxed); int keys[8] = { 57, 60, 64 }, count = (int) (chord & 15u);
+    if (count == 0) count = 3; else for (int i = 0; i < count; ++i) keys[i] = (int) ((chord >> (4 + 7 * i)) & 127u);
+    const Clip clip = renderClip(v.data(), ph && ownActive() ? *ph : blankPhrase(), keys, count, 0.79f); // 100 of 127, what a host gives a drawn note
+    if (clip.events.empty()) { problem = "There are no notes to drag yet"; return {}; }
+    juce::MidiMessageSequence track; track.addEvent(juce::MidiMessage::textMetaEvent(3, patternName()));
+    for (const auto& e : clip.events) track.addEvent(e.on ? juce::MidiMessage::noteOn(e.channel, e.note, (juce::uint8) e.velocity) : juce::MidiMessage::noteOff(e.channel, e.note), e.offset);
+    track.addEvent(juce::MidiMessage::endOfTrack(), clip.ticks); // the clip is as long as the pattern, even if it ends in silence
+    juce::MidiFile midi; midi.setTicksPerQuarterNote(kTicksPerBeat); midi.addTrack(track);
+    const auto f = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("Minim clips").getChildFile(cleanName(patternName()) + ".mid");
+    bool ok = f.getParentDirectory().createDirectory().wasOk() && (!f.existsAsFile() || f.deleteFile());
+    if (ok) { juce::FileOutputStream file(f); ok = file.openedOk() && midi.writeTo(file, 0); file.flush(); ok = ok && file.getStatus().wasOk(); }
+    if (!ok) { problem = "The MIDI file could not be written to " + f.getFullPathName(); return {}; }
+    return f;
 }
 
 juce::AudioProcessorEditor* MinimProcessor::createEditor() { return new MinimEditor(*this); }

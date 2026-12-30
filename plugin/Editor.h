@@ -2,6 +2,7 @@
 // Laid out once at a fixed size and scaled as a whole. See DESIGN.md for the look.
 #pragma once
 #include "Processor.h"
+#include "StepEditor.h"
 
 class MinimLook : public juce::LookAndFeel_V4 {
 public:
@@ -47,7 +48,7 @@ private:
     MinimProcessor& proc; uint32_t hash = 0; int shownStep = -2, paintNote = -1;
 };
 
-// The groups, with Favourites and All above them. One click shows that group's patterns.
+// The groups, with Favourites, My patterns and All above them. One click shows that group's patterns.
 class GroupList : public juce::ListBox, private juce::ListBoxModel {
 public:
     explicit GroupList(MinimProcessor&);
@@ -92,7 +93,7 @@ private:
     void select();
     void clicked(int row, bool star);
     int rowOf(int index) const { for (int r = 0; r < (int) rows.size(); ++r) if (index >= 0 && rows[(size_t) r].index == index) return r; return -1; }
-    MinimProcessor& proc; std::vector<Row> rows; juce::String filter, shownGroup; int shown = -2, hover = -1; bool following = false;
+    MinimProcessor& proc; std::vector<Row> rows; juce::String filter, shownGroup; int shown = -2, hover = -1, version = -1; bool following = false;
 };
 
 // One keyboard for both directions: the keys you hold, and the notes going out.
@@ -106,31 +107,50 @@ private:
     MinimProcessor& proc; uint64_t out[2] = {}, in[2] = {};
 };
 
+// Dragged onto a track, it drops the pattern there as a MIDI clip.
+class ClipButton : public juce::TextButton {
+public:
+    explicit ClipButton(MinimProcessor& p) : juce::TextButton("Drag MIDI"), proc(p) { setMouseCursor(juce::MouseCursor::DraggingHandCursor); }
+    void mouseDown(const juce::MouseEvent& e) override { dragged = false; juce::TextButton::mouseDown(e); }
+    void mouseDrag(const juce::MouseEvent&) override;
+    std::function<void(const juce::String&)> onProblem;
+    bool dragged = false;
+private:
+    MinimProcessor& proc;
+};
+
 class Content : public juce::Component, private juce::Timer {
 public:
-    static constexpr int kWidth = 1220, kHeight = 656;
+    static constexpr int kWidth = 1220, kHeight = 716;
     explicit Content(MinimProcessor&);
     ~Content() override { setLookAndFeel(nullptr); }
     void paint(juce::Graphics&) override;
     void resized() override;
     void refresh() { timerCallback(); }
 
-    juce::TextButton previous { "<" }, next { ">" }, favourite { "*" }, info { "i" }, fresh { "New pattern" }, panic { "All notes off" };
+    juce::TextButton previous { "<" }, next { ">" }, favourite { "*" }, info { "i" }, fresh { "New pattern" }, panic { "All notes off" },
+                     edit { "Edit steps" }, save { "Save" }, remove { "Delete" }, undo { "Undo" }, clear { "Clear" }, keep { "Save" }, cancel { "Cancel" };
     juce::ToggleButton on { "On" }, latch { "Latch" };
-    juce::TextEditor search;
-    GroupList groups; PatternList list; StepGrid grid; Keys keys;
-    juce::ComboBox mode, rate, key, reach, style, channel;
-    juce::Slider gate, swing, length, octaves, rise, shift;
+    juce::TextEditor search, nameBox;
+    GroupList groups; PatternList list; StepGrid grid; StepEditor editor; Keys keys; ClipButton clip;
+    juce::ComboBox mode, rate, key, reach, style, channel, moveBy;
+    juce::Slider gate, swing, length, octaves, rise, shift, steps;
 private:
     void timerCallback() override;
     void showAbout();
-    struct Field { juce::Component* control; const char* label; int column, row; };
+    void setNaming(bool);
+    void finishSave();
+    void say(const juce::String&);             // a line at the foot of the window, for a few seconds
+    int fieldsY() const;
+    struct Place { int column, row; };
+    struct Field { juce::Component* control; const char* label; Place at[2]; }; // beside the grid, beside the step editor
     std::vector<Field> fields;
     MinimProcessor& proc; MinimLook look;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliderLinks;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment>> comboLinks;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttonLinks;
-    juce::String shownName; bool shownFixed = false, shownFavourite = false; int shownMode = -1;
+    juce::String shownName, shownFoot, notice; bool shownFixed = false, shownFavourite = false, shownOwn = false, naming = false, stepsMoved = false; int shownMode = -1, shownIndex = -2, noticeLeft = 0;
+    std::shared_ptr<const minim::Phrase> stepsFrom; // the sequence as it was when the length slider was picked up
 };
 
 class MinimEditor : public juce::AudioProcessorEditor {

@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version") # before project(), or the newest macOS wins
-project(Minim VERSION 0.3.0 LANGUAGES C CXX)
+project(Minim VERSION 0.4.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -43,7 +43,7 @@ juce_add_plugin(Minim
 juce_add_binary_data(MinimAssets SOURCES assets/FamiljenGrotesk-Regular.ttf assets/FamiljenGrotesk-Bold.ttf)
 set_target_properties(MinimAssets PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
-target_sources(Minim PRIVATE plugin/Processor.cpp plugin/Editor.cpp)
+target_sources(Minim PRIVATE plugin/Processor.cpp plugin/Editor.cpp plugin/StepEditor.cpp)
 target_include_directories(Minim PUBLIC core plugin)
 target_compile_definitions(Minim PUBLIC
     JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0)

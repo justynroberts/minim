@@ -40,11 +40,21 @@ static void snapshot(const juce::File& dir, const juce::String& name, MinimProce
     juce::PNGImageFormat().writeImageToStream(e->createComponentSnapshot(e->getLocalBounds(), true, width > 1500 ? 1.0f : 2.0f), out);
 }
 
+// A real click or drag on a component, in its own coordinates.
+static void drag(juce::Component& c, std::vector<juce::Point<int>> path, int clicks = 1) {
+    const auto source = juce::Desktop::getInstance().getMainMouseSource(); const auto now = juce::Time::getCurrentTime(); const auto start = path.front().toFloat();
+    auto event = [&](juce::Point<int> at) { return juce::MouseEvent(source, at.toFloat(), juce::ModifierKeys::leftButtonModifier, 0.5f, 0, 0, 0, 0, &c, &c, now, start, now, clicks, path.size() > 1); };
+    c.mouseDown(event(path.front())); for (size_t i = 1; i < path.size(); ++i) c.mouseDrag(event(path[i])); if (clicks == 2) c.mouseDoubleClick(event(path.front())); c.mouseUp(event(path.back()));
+}
+static std::string own(const MinimProcessor& p) { const auto ph = p.phrase(); return ph ? writeSteps(*ph) : std::string("grid"); }
+static void setSteps(MinimProcessor& p, const char* steps) { Phrase ph; if (!readPhrase(std::string("0 0 57 0 | ") + steps, ph)) std::abort(); if (!p.ownActive()) p.editSteps(); p.setOwn(ph, true); }
+
 int main(int argc, char** argv) {
     juce::ScopedJuceInitialiser_GUI init;
     // Never the user's own favourites: a file of our own, empty at the start.
-    MinimProcessor::favouritesFile() = juce::File::getSpecialLocation(juce::File::tempDirectory).getChildFile("minim-test-favourites.txt");
-    MinimProcessor::favouritesFile().deleteFile();
+    MinimProcessor::favouritesFile() = juce::File::getSpecialLocation(juce::File::tempDirectory).getNonexistentChildFile("minim-test", "").getChildFile("favourites.txt");
+    MinimProcessor::favouritesFile().getParentDirectory().createDirectory(); MinimProcessor::useTrash = false;
+    struct Tidy { juce::File f = MinimProcessor::favouritesFile().getParentDirectory(); ~Tidy() { f.deleteRecursively(); } } tidy;
     if (argc > 2 && juce::String(argv[1]) == "--snapshots") {
         const auto dir = juce::File::getCurrentWorkingDirectory().getChildFile(argv[2]); dir.createDirectory();
         { MinimProcessor p; snapshot(dir, "grid", p); }
@@ -57,12 +67,22 @@ int main(int argc, char** argv) {
         { MinimProcessor p; snapshot(dir, "favourites-none", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(0); }); }
         { MinimProcessor p; for (const char* n : { "Helix", "Acid Liquid", "Minor Steps Three with Bass", "Three Three Two" }) p.toggleFavourite(findPattern(n));
           p.loadPattern(findPattern("Acid Liquid")); snapshot(dir, "favourites", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(0); });
-          p.loadPattern(findPattern("Psy Turn")); snapshot(dir, "bass", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(6); }); snapshot(dir, "all", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(1); });
-          p.loadPattern(findPattern("Pop Beat Four Bars")); snapshot(dir, "drums", p, 1220); p.loadPattern(findPattern("Overtones Fourteen")); snapshot(dir, "overtones", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(12); }); p.loadPattern(findPattern("Bossa Guitar")); snapshot(dir, "guitar", p, 1220);
+          p.loadPattern(findPattern("Psy Turn")); snapshot(dir, "bass", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(7); }); snapshot(dir, "all", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(2); });
+          p.loadPattern(findPattern("Pop Beat Four Bars")); snapshot(dir, "drums", p, 1220); p.loadPattern(findPattern("Overtones Fourteen")); snapshot(dir, "overtones", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(13); }); p.loadPattern(findPattern("Bossa Guitar")); snapshot(dir, "guitar", p, 1220);
           MinimProcessor::favouritesFile().deleteFile(); }
         { MinimProcessor p; snapshot(dir, "search", p, 1220, [](MinimEditor& e) { e.content.search.setText("acid", false); e.content.search.onTextChange(); }); }
         { MinimProcessor p; snapshot(dir, "search-none", p, 1220, [](MinimEditor& e) { e.content.search.setText("zzzz", false); e.content.search.onTextChange(); }); }
         { MinimProcessor p; snapshot(dir, "focus", p, 1220, [](MinimEditor& e) { e.content.grid.cursor = 5; e.setVisible(true); e.addToDesktop(0); e.content.grid.grabKeyboardFocus(); }); }
+        { MinimProcessor p; p.loadPattern(findPattern("Overtones Fourteen")); p.editSteps(); snapshot(dir, "steps-overtones", p); }
+        { MinimProcessor p; setSteps(p, "1ob@120 _ 13 ~2od@70 . 1&3od&2oe@110 _ _ *ob@154 . 1+7@60 1+5 r . 4od@30 2-3"); render(p, 30, nullptr, false); snapshot(dir, "steps", p, 1220, [](MinimEditor& e) { e.content.editor.cursor = 5; }); }
+        { MinimProcessor p; setSteps(p, "1ob@120 _ 13 ~2od@70 . 1&3od&2oe@110 _ _ *ob@154 . 1+7@60 1+5 r . 4od@30 2-3"); Phrase ph = *p.phrase(); setPhraseLength(ph, 64); p.setOwn(ph, true); snapshot(dir, "steps-64", p, MinimProcessor::kMinWidth); }
+        { MinimProcessor p; setSteps(p, ". . . . . . . ."); snapshot(dir, "steps-empty", p); }
+        { MinimProcessor p; p.loadPattern(findPattern("Overtones Fourteen")); p.editSteps(); snapshot(dir, "saving", p, 1220, [](MinimEditor& e) { e.content.save.onClick(); }); }
+        { MinimProcessor p; snapshot(dir, "mine-none", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(1); });
+          p.loadPattern(findPattern("Overtones Fourteen")); if (p.savePattern("Ferry Home").isNotEmpty()) std::abort(); p.newPattern(); if (p.savePattern("Late Lift").isNotEmpty()) std::abort(); p.toggleFavourite(p.findMine("Ferry Home")); MinimProcessor::patternsFolder().getChildFile("broken.minim").replaceWithText("x");
+          p.loadPattern(p.findMine("Ferry Home")); snapshot(dir, "mine", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(1); });
+          Phrase ph = *p.phrase(); setCell(ph.steps[1], 3, 3, true); p.setOwn(ph, true); snapshot(dir, "mine-changed", p, 1220, [](MinimEditor& e) { e.content.groups.selectRow(1); }); }
+        { MinimProcessor p; setSteps(p, "1 2 3 4 1od . . ."); snapshot(dir, "steps-focus", p, 1220, [](MinimEditor& e) { e.setVisible(true); e.addToDesktop(0); e.content.editor.cursor = 2; e.content.editor.grabKeyboardFocus(); }); }
         return 0;
     }
 
@@ -96,6 +116,56 @@ int main(int argc, char** argv) {
       for (const auto e : m) s.push_back({ 0, e.getMessage().getChannel(), e.getMessage().getNoteNumber(), 0, e.getMessage().isNoteOn() }); check(closed(s), "bypass ends what was sounding");
       MinimProcessor q; auto t = render(q, 20, nullptr, false); q.allNotesOff(); q.processBlock(b, m); for (const auto e : m) t.push_back({ 0, e.getMessage().getChannel(), e.getMessage().getNoteNumber(), 0, e.getMessage().isNoteOn() }); check(closed(t), "and so does All notes off"); }
 
+    // ---- the step editor ----
+    { MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content; auto& s = c.editor;
+      p.loadPattern(findPattern("Overtones Fourteen")); c.refresh(); const auto before = render(p); check(c.edit.isEnabled() && !s.isVisible() && !c.clear.isEnabled(), "a built-in sequence offers Edit steps");
+      c.edit.onClick(); check(p.ownActive() && s.isVisible() && !c.grid.isVisible() && !c.edit.isEnabled(), "Edit steps opens the step editor on a copy"); check(render(p) == before && notes(before) > 10, "and the copy sounds exactly the same");
+      c.undo.onClick(); check(p.patternIndex() == findPattern("Overtones Fourteen") && c.grid.isVisible(), "Undo goes back to the built-in one");
+      setSteps(p, ". . . . . . . ."); c.refresh();
+      drag(s, { s.cellAt(0, 0, 2) }); check(own(p) == "1 . . . . . . .", "a click adds a note"); drag(s, { s.cellAt(0, 2, 3) }); check(own(p) == "1&3od . . . . . . .", "a second on the same step stacks one, in its own octave");
+      drag(s, { s.cellAt(0, 0, 2) }); check(own(p) == "3od . . . . . . .", "a click on a note takes it away again");
+      drag(s, { s.cellAt(1, 1, 2), s.cellAt(4, 1, 2) }); check(own(p) == "3od 2 2 2 2 . . .", "a quick drag draws every step it passes"); c.undo.onClick(); check(own(p) == "3od . . . . . . .", "and Undo takes the whole drag back");
+      drag(s, { s.cellAt(1, 1, 2), s.cellAt(1, 2, 2), s.cellAt(1, 3, 2) }); check(own(p) == "3od 4 . . . . . .", "dragging up inside a step moves the note, it does not smear");
+      drag(s, { s.laneAt(2, StepEditor::kHoldLane), s.laneAt(3, StepEditor::kHoldLane) }); check(own(p) == "3od 4 _ _ . . . .", "Hold makes a note longer, a step at a time");
+      drag(s, { s.laneAt(5, StepEditor::kHoldLane) }); check(own(p) == "3od 4 _ _ . . . .", "but there is nothing to hold after a rest");
+      drag(s, { s.laneAt(1, StepEditor::kLoud, 0.99f) }); check(p.phrase()->steps[1].velocity > 150, "the loudness lane goes up to an accent"); drag(s, { s.laneAt(1, StepEditor::kLoud, 0.0f) }); check(p.phrase()->steps[1].velocity == 1, "and down to a whisper, never to nothing");
+      drag(s, { s.laneAt(1, StepEditor::kSlide) }); check(p.phrase()->steps[1].slide, "Slide marks a step"); drag(s, { s.laneAt(1, StepEditor::kMove), s.laneAt(1, StepEditor::kMove).translated(0, -42) }); check(p.phrase()->steps[1].shift == 7, "dragging in Move shifts it, seven here"); drag(s, { s.laneAt(1, StepEditor::kMove) }, 2); check(p.phrase()->steps[1].shift == 0, "and a double click puts it back");
+      drag(s, { s.laneAt(4, StepEditor::kChord) }); check(p.phrase()->steps[4].chord, "Chord fills a step with every key held"); drag(s, { s.cellAt(1, 3, 2) }); check(own(p) == "3od . . . * . . .", "removing a note removes what held it");
+      setSteps(p, "1 2 3"); c.refresh(); c.steps.setValue(6, juce::sendNotificationSync); check(own(p) == "1 2 3 1 2 3", "lengthening goes on repeating"); c.steps.onDragStart(); c.steps.setValue(2, juce::sendNotificationSync); c.steps.setValue(6, juce::sendNotificationSync); c.steps.onDragEnd(); check(own(p) == "1 2 3 1 2 3", "dragging the length down and back loses nothing");
+      c.moveBy.setSelectedId(4, juce::sendNotificationSync); check(p.phrase()->scale == skMinor, "Move can count in a scale");
+      { p.setValue(pReach, 1); setSteps(p, "1 1of"); s.cursor = 1; check(s.status().contains("brought down by Range"), "a note that Range pulls down says so"); s.cursor = 0; check(!s.status().contains("Range"), "and one it leaves alone does not"); p.setValue(pReach, 2); setSteps(p, "1 2 3 1 2 3"); c.refresh(); c.moveBy.setSelectedId(4, juce::sendNotificationSync); }
+      s.cursor = 1; s.cursorRow = 8; s.keyPressed(juce::KeyPress(juce::KeyPress::returnKey)); check(own(p) == "1 12 3 1 2 3", "Return adds a note from the keyboard"); s.keyPressed(juce::KeyPress('h', juce::ModifierKeys(), 'h')); check(own(p) == "1 _ 3 1 2 3", "h holds");
+      s.keyPressed(juce::KeyPress('z', juce::ModifierKeys::commandModifier, 0)); check(own(p) == "1 12 3 1 2 3", "and the undo key works");
+      juce::MemoryBlock saved; p.getStateInformation(saved); MinimProcessor q; q.setStateInformation(saved.getData(), (int) saved.getSize()); check(own(q) == own(p) && q.phrase()->scale == skMinor && render(q) == render(p) && notes(render(q)) > 10, "the project keeps your steps and plays them the same");
+      p.loadPattern(0); check(own(p) == "grid", "choosing another pattern leaves it"); p.undo(); check(own(p) == "1 12 3 1 2 3", "and Undo brings back steps that were never saved");
+      c.refresh(); c.clear.onClick(); check(phraseEmpty(*p.phrase()) && !c.clip.isEnabled(), "Clear empties it, and there is then nothing to drag"); bool named = true; for (auto* k : c.getChildren()) named = named && k->getTitle().isNotEmpty() && (k->getWantsKeyboardFocus() || !k->isEnabled() || k->getComponentID() == "display"); check(named, "every control beside the step editor has a name and can be reached by keyboard"); }
+
+    // ---- saved patterns ----
+    { MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content; const int factory = (int) namedPatterns().size();
+      check(p.savePattern("  ").isNotEmpty() && p.savePattern("roller").isNotEmpty() && p.patternCount() == factory, "a saved pattern needs a name, and not a built-in one's");
+      setSteps(p, "1ob@120 _ 13 ~2od@70 . 1&3od@110 *ob 1+7"); p.setValue(pGate, 0.8f); p.setValue(pRate, 1); const auto sound = render(p);
+      c.refresh(); c.save.onClick(); check(c.nameBox.isVisible() && !c.edit.isVisible() && c.nameBox.getText() == "Roller 2", "Save asks for a name, and suggests one from the pattern you started with"); c.nameBox.setText("Night/Bus: 1", false); c.keep.onClick(); c.refresh();
+      const int at = p.findMine("NightBus 1"); check(at == factory && p.patternIndex() == at && p.patternName() == "NightBus 1" && c.list.group() == "My patterns" && c.list.patternRows() == 1 && !c.nameBox.isVisible(), "and the pattern is listed under My patterns, without the letters a file cannot have");
+      p.loadPattern(findPattern("Helix")); c.refresh(); p.loadPattern(at); check(render(p) == sound, "loaded again it plays exactly the same");
+      MinimProcessor other; check(other.findMine("nightbus 1") == factory, "another copy of Minim finds it"); other.loadPattern(factory); check(render(other) == sound && other.getCurrentProgram() == p.getCurrentProgram() - findPattern("Helix"), "and plays it the same, without touching the host's program");
+      c.refresh(); Phrase ph = *p.phrase(); ph.steps[4] = ph.steps[0]; p.setOwn(ph, true); check(p.patternIndex() == -1 && p.patternName() == "NightBus 1" && p.suggestedName() == "NightBus 1", "once changed it keeps its name, ready to be saved over"); check(p.savePattern("NightBus 1").isEmpty() && p.patternCount() == factory + 1 && p.patternIndex() == factory, "and saving over it makes no second one");
+      p.loadPattern(findPattern("Overtones Ten")); p.savePattern("Tens"); check(p.ownActive() && p.patternName() == "Tens", "a built-in sequence saved under a new name becomes yours");
+      p.loadPattern(findPattern("Sky Climber")); p.setValue(stepParam(2, tNote), 7); p.setValue(pSwing, 0.4f); const auto grid = render(p); p.savePattern("Alpha"); p.loadPattern(0); p.setValue(pSwing, 0); p.loadPattern(p.findMine("Alpha")); check(render(p) == grid && p.phrase() == nullptr, "a grid can be saved too, with its settings");
+      p.toggleFavourite(p.findMine("Tens")); c.list.setGroup("Favourites"); check(c.list.patternRows() == 1 && c.list.patternAt(0) == p.findMine("Tens"), "a saved pattern can be a favourite");
+      c.search.setText("tens", false); c.search.onTextChange(); check(c.list.patternRows() == 1, "and the search finds it"); c.search.setText("", false); c.search.onTextChange();
+      juce::MemoryBlock saved; p.loadPattern(p.findMine("Tens")); p.getStateInformation(saved); c.refresh(); c.remove.onClick(); c.refresh(); check(p.findMine("Tens") < 0 && p.favouriteCount() == 0 && p.ownActive() && p.patternCount() == factory + 2, "Delete takes it off the list and out of the favourites, and it plays on");
+      MinimProcessor q; q.setStateInformation(saved.getData(), (int) saved.getSize()); check(q.ownActive() && notes(render(q)) > 10, "a project that uses a deleted pattern still plays it");
+      const auto dir = MinimProcessor::patternsFolder(); dir.getChildFile("a.minim").replaceWithText("not a pattern"); dir.getChildFile("b.minim").replaceWithText("Minim pattern 1\nname=Bad\nsteps=0 0 57 0 | 1 zz\n"); dir.getChildFile("c.minim").replaceWithText("Minim pattern 1\nname=Roller\ngate=99\nrate=-4\nwhat=1\nstep1Note=3\n"); p.loadSaved();
+      check(p.unreadable == 2 && p.findMine("Roller copy") > 0, "damaged files are counted and left alone, and a borrowed name is told apart"); p.loadPattern(p.findMine("Roller copy")); check(juce::exactlyEqual(p.value(pGate), 1.0f) && p.value(pRate) >= 0, "and settings out of range are brought back in"); }
+
+    MinimProcessor::patternsFolder().deleteRecursively();
+
+    // ---- the clip ----
+    { MinimProcessor p; setSteps(p, "1 . 13 ~2od _ . . ."); juce::String problem; const auto f = p.writeClip(problem); juce::FileInputStream in(f); juce::MidiFile m; const bool read = in.openedOk() && m.readFrom(in);
+      int on = 0; double end = 0; std::vector<int> pitches; if (read) { for (const auto* h : *m.getTrack(0)) { if (h->message.isNoteOn()) { ++on; pitches.push_back(h->message.getNoteNumber()); } if (h->message.isEndOfTrackMetaEvent()) end = h->message.getTimeStamp(); } }
+      check(problem.isEmpty() && read && m.getTimeFormat() == 960 && on == 4 && pitches == std::vector<int>({ 57, 57, 64, 72 }), "Drag MIDI writes a file with the notes that are heard"); check(juce::exactlyEqual(end, 1920.0), "as long as the pattern: eight sixteenths are half a bar");
+      p.setOwn(blankPhrase(), true); f.deleteFile(); }
+
     MinimProcessor p; std::unique_ptr<MinimEditor> e(static_cast<MinimEditor*>(p.createEditor())); auto& c = e->content;
     c.gate.setValue(0.8, juce::sendNotificationSync); check(std::abs(p.value(pGate) - 0.8f) < 1e-3f, "a slider in the window moves its parameter");
     c.rate.setSelectedId(2, juce::sendNotificationSync); check((int) p.value(pRate) == 1, "a menu sets its parameter");
@@ -120,11 +190,11 @@ int main(int argc, char** argv) {
       MinimProcessor::favouritesFile() = blocker.getChildFile("favourites.txt"); // a file where the folder should be: nothing can be written there on any system
       p.toggleFavourite(findPattern("Tide")); check(p.isFavourite(findPattern("Tide")) && !p.favouritesSaved, "a favourite that cannot be saved is still kept for now, and the failure is known");
       MinimProcessor::favouritesFile() = real; blocker.deleteFile(); p.toggleFavourite(findPattern("Tide")); check(p.favouritesSaved, "and saving works again once it can"); }
-    c.groups.selectRow(1);
+    c.groups.selectRow(2);
     c.search.setText("acid", false); c.search.onTextChange(); check(c.list.patternRows() >= 6 && c.list.patternRows() < 20, "search narrows the list");
     c.search.setText("zzzz", false); c.search.onTextChange(); check(c.list.patternRows() == 0, "and can come up empty"); c.search.setText("", false); c.search.onTextChange();
     check(c.list.group() == "All" && c.list.patternRows() == 366, "cleared, it is back on the list it was showing: all 366");
-    c.search.setText("acid", false); c.search.onTextChange(); c.groups.selectRow(2); check(c.search.isEmpty() && c.list.group() == "Rolling" && c.list.patternRows() == 16, "choosing a group ends the search");
+    c.search.setText("acid", false); c.search.onTextChange(); c.groups.selectRow(3); check(c.search.isEmpty() && c.list.group() == "Rolling" && c.list.patternRows() == 16, "choosing a group ends the search");
     p.loadPattern(4); c.refresh();
     c.grid.cursor = 3; const int was = (int) p.value(stepParam(3, tNote)); c.grid.keyPressed(juce::KeyPress(juce::KeyPress::upKey)); check((int) p.value(stepParam(3, tNote)) == was + 1, "the arrow keys edit a step");
     c.grid.keyPressed(juce::KeyPress('a', juce::ModifierKeys(), 'a')); check(p.value(stepParam(3, tAccent)) > 0.5f, "and a sets its accent");
@@ -133,7 +203,7 @@ int main(int argc, char** argv) {
     c.fresh.onClick(); check(p.phrase() == nullptr && c.mode.isEnabled(), "New pattern brings the grid back");
     c.on.setToggleState(false, juce::sendNotificationSync); check(p.value(pOn) < 0.5f, "the On switch works");
     bool named = true; for (auto* k : c.getChildren()) { const bool ok = k->getTitle().isNotEmpty() && (k->getWantsKeyboardFocus() || !k->isEnabled() || k->getComponentID() == "display"); if (!ok) std::printf("      unnamed or unreachable: %s\n", typeid(*k).name()); named = named && ok; }; check(named, "every control has a name and can be reached by keyboard");
-    e->setSize(MinimProcessor::kMinWidth, 492); e.reset(); e.reset(static_cast<MinimEditor*>(p.createEditor())); check(e->getWidth() == MinimProcessor::kMinWidth, "the window opens at the size it was left");
+    e->setSize(MinimProcessor::kMinWidth, 537); e.reset(); e.reset(static_cast<MinimEditor*>(p.createEditor())); check(e->getWidth() == MinimProcessor::kMinWidth, "the window opens at the size it was left");
     MinimProcessor::favouritesFile().deleteFile();
     std::printf("%d checks, %d failed\n", checks, failures); return failures != 0;
 }

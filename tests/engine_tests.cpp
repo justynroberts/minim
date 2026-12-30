@@ -1,6 +1,7 @@
 // MIT License - Copyright (c) fintonlabs.com
 // Checks the notes themselves. No JUCE:  clang++ -std=c++17 -O2 -Icore tests/engine_tests.cpp -o /tmp/et && /tmp/et
 #include "Arp.h"
+#include "Own.h"
 #include "Generate.h"
 #include "Patterns.h"
 #include <chrono>
@@ -210,6 +211,64 @@ int main() {
       check(ok, "random settings, keys, tempos, jumps and sample rates never leave a note hanging", (double) events); }
 
     { Host h; h.play(20000, 512, aMinor()); h.p.prepare(44100); check(h.p.soundingCount() == 0 && h.p.heldKeys() == 0, "a new sample rate starts afresh"); }
+
+    // ---- the player's own sequences ----
+    { int lost = 0, moved = 0; for (const auto& ph : phrases()) { Phrase back; if (!readPhrase(writePhrase(ph), back) || !samePhrase(ph, back)) { ++lost; std::printf("      %s does not survive being written down\n", ph.name); }
+          Phrase cells = ph; for (auto& s : cells.steps) if (const uint32_t m = cellsOf(s)) setCells(s, m); if (!samePhrase(ph, cells)) ++moved; }
+      check(lost == 0, "every sequence reads back exactly from its text", lost); check(moved == 0, "and from the rows the editor shows", moved);
+      check((int) phrases().size() < kOwnPhrase, "the factory sequences stay clear of the player's own place", (double) phrases().size()); }
+
+    { int bad = 0; Phrase p; for (const char* t : {"", "|", "0 0 57 0", "0 0 57 0 |", "9 0 57 0 | 1", "0 0 57 | 1", "0 0 57 0 0 | 1", "0 0 57 0 | 1o", "0 0 57 0 | 1&", "0 0 57 0 | &1", "0 0 57 0 | *&1", "0 0 57 0 | 1@161", "0 0 57 0 | 1@0", "0 0 57 0 | 1+99999999999", "0 0 57 0 | 1x", "-1 0 57 0 | 1"}) if (readPhrase(t, p)) { ++bad; std::printf("      accepted: %s\n", t); }
+      std::string many = "0 0 57 0 |"; for (int i = 0; i < 65; ++i) many += " 1"; bad += readPhrase(many, p);
+      check(bad == 0, "damaged text is refused", bad); }
+
+    { Phrase ph; readPhrase("0 0 57 0 | 1ob&3od@100 .", ph); int low[] = {57, 60, 64}, n[16]; const int c = phraseNotes(ph, ph.steps[0], low, low, 3, kKeyFromChord, 0, n, 16);
+      check(c == 2 && n[0] == 45 && n[1] == 76 && writeSteps(ph) == "1ob&3od@100 .", "stacked keys can each have their own octave", c); }
+
+    // A grid turned into a sequence plays the same notes at the same moments. Loudness may round differently by one.
+    { int differ = 0, tried = 0; const std::vector<std::vector<int>> held = {{57}, {57, 64}, {57, 60, 64}, {48, 52, 55, 59}, {48, 52, 55, 59, 62}, {64, 57, 60}};
+      auto compare = [&](Host& a, const std::vector<int>& notes, const std::string& name) {
+          Host b; std::copy(a.p.params, a.p.params + kNumParams, b.p.params);
+          b.p.setOwn(phraseFromGrid(a.p.params, (int) notes.size())); b.p.params[pPhrase] = (float) kOwnPhrase;
+          std::vector<Key> keys; for (int k : notes) keys.push_back({0, k, true});
+          a.play(48000 * 6, 512, keys); b.play(48000 * 6, 512, keys); ++tried;
+          bool ok = a.rec.size() == b.rec.size(); for (size_t i = 0; ok && i < a.rec.size(); ++i) ok = a.rec[i].time == b.rec[i].time && a.rec[i].note == b.rec[i].note && a.rec[i].on == b.rec[i].on && std::abs(a.rec[i].velocity - b.rec[i].velocity) <= 1;
+          if (!ok) { ++differ; if (differ < 8) std::printf("      %s with %d keys\n", name.c_str(), (int) notes.size()); }
+      };
+      for (int i = 0; i < total; ++i) if (all[(size_t) i].phrase == 0 && all[(size_t) i].mode != amRandom) for (const auto& notes : held) { Host a; a.load(i); compare(a, notes, all[(size_t) i].name); }
+      for (int mode : {amUp, amDown, amUpDown, amPlayed}) for (int oct : {2, 3}) for (const auto& notes : held) { Host a; a.p.params[pMode] = (float) mode; a.p.params[pOct] = (float) oct; a.p.params[pReach] = 0; if (gridLoopSteps(a.p.params, (int) notes.size(), 4096) <= 64) compare(a, notes, "mode " + std::to_string(mode)); }
+      check(differ == 0 && tried > 700, "a grid copied into the step editor sounds as it did", differ); std::printf("      %d copies compared\n", tried); }
+
+    // The clip against the same player running at a host's sample rate.
+    { int differ = 0; const int keys[] = {57, 60, 64};
+      for (int i = 0; i < total; ++i) {
+          Host h; h.load(i); const Clip c = renderClip(h.p.params, blankPhrase(), keys, 3, 0.8f); const double perTick = 24000.0 / kTicksPerBeat; // 120 bpm
+          h.play((long long) (c.ticks * perTick) - 1, 512, aMinor());
+          std::vector<MidiEvent> on; int open = 0; bool ok = c.ticks > 0; for (const auto& e : c.events) { if (e.on) on.push_back(e); open += e.on ? 1 : -1; ok = ok && open >= 0 && e.offset <= c.ticks; }
+          std::vector<Rec> live; for (const auto& r : h.rec) if (r.on) live.push_back(r);
+          ok = ok && open == 0 && on.size() == live.size() && !on.empty(); for (size_t k = 0; ok && k < on.size(); ++k) ok = on[k].note == live[k].note && on[k].velocity == live[k].velocity && std::abs(on[k].offset * perTick - (double) live[k].time) <= perTick + 1;
+          if (!ok) { ++differ; if (differ < 8) std::printf("      %s: %d against %d\n", all[(size_t) i].name, (int) on.size(), (int) live.size()); }
+      }
+      check(differ == 0, "a dragged clip holds exactly the notes that are heard, and ends them all", differ);
+      Host h; h.p.params[pLen] = 7; h.p.params[pSwing] = 0.5f; check(renderClip(h.p.params, blankPhrase(), keys, 3, 0.8f).ticks == 14 * 240, "an odd length with swing is written out twice so it loops");
+      h.p.params[pLen] = 16; h.p.params[pRise] = 4; check(renderClip(h.p.params, blankPhrase(), keys, 3, 0.8f).ticks == 16 * kTicksPerBeat, "and a rising pattern is as long as its rise"); }
+
+    // Thousands of random edits: always text that reads back, never a hold on nothing, and no note left hanging.
+    { std::mt19937 r(11); int bad = 0; auto pick = [&](int n) { return (int) (r() % (unsigned) n); };
+      for (int k = 0; k < 60; ++k) {
+          Phrase ph = phrases()[(size_t) pick((int) phrases().size())]; Host h; h.p.params[pPhrase] = (float) kOwnPhrase; h.p.params[pGate] = pick(3) == 0 ? 1.0f : 0.6f; bool first = true;
+          for (int e = 0; e < 60; ++e) {
+              const int t = pick((int) ph.steps.size()); auto& s = ph.steps[(size_t) t];
+              switch (pick(6)) { case 0: case 1: { const int key = pick(4), oct = pick(6); setCell(s, key, oct, !cellOn(s, key, oct)); break; } case 2: setHold(ph, t, pick(2) == 0); break; case 3: setChord(s, pick(2) == 0, 3); break; case 4: if (s.kind == pkNote) { s.slide = !s.slide; s.velocity = 1 + pick(kMaxLoud); s.shift = pick(25) - 12; } break; default: if (pick(4) == 0) setPhraseLength(ph, 1 + pick(64)); }
+              tidyHolds(ph); Phrase back; if (ph.steps.empty() || !readPhrase(writePhrase(ph), back) || !samePhrase(ph, back)) ++bad;
+              for (size_t i = 0; i < ph.steps.size(); ++i) if (ph.steps[i].kind == pkHold && ph.steps[(i + ph.steps.size() - 1) % ph.steps.size()].kind == pkSilent) ++bad;
+              h.p.setOwn(ph); h.play(3000, 256, first ? aMinor() : std::vector<Key>{}); first = false;
+          }
+          h.allOff(); if (balanced(h.rec) < 0 || h.bad) ++bad;
+      }
+      check(bad == 0, "random editing while it plays never breaks the sequence or hangs a note", bad); }
+
+    { Phrase ph; readPhrase("0 0 57 0 | 1 2 3", ph); setPhraseLength(ph, 8); check(writeSteps(ph) == "1 2 3 1 2 3 1 2", "a longer sequence goes on repeating what was there"); }
 
     // Next to nothing, but measured: a fast pattern in small blocks, best of three.
     { double best = 1e9; for (int k = 0; k < 3; ++k) { Host h; h.bpm = 180; h.p.params[pRate] = 5; h.block(64, aMinor()); const auto t0 = std::chrono::steady_clock::now();
